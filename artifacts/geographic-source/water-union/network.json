@@ -6,8 +6,8 @@
       "watershed": 0,
       "lake": 0,
       "platform": 0,
-      "minDepth": 5.742031803381213,
-      "maxDepth": 8.464274637052002,
+      "minDepth": 5.759999999999998,
+      "maxDepth": 8.484113278010897,
       "maxLevelJump": 0
     },
     {
@@ -16,9 +16,9 @@
       "watershed": 0,
       "lake": 7,
       "platform": 0,
-      "minDepth": 5.553528314036612,
-      "maxDepth": 29.191910262027477,
-      "maxLevelJump": 3.247056654258472
+      "minDepth": 5.587549279616269,
+      "maxDepth": 5.910408459667451,
+      "maxLevelJump": 3.2399392161747755
     },
     {
       "id": "rv-sierra-nacar",
@@ -26,49 +26,49 @@
       "watershed": 0,
       "lake": 11,
       "platform": 0,
-      "minDepth": 5.71856533997253,
-      "maxDepth": 5.776415501761745,
-      "maxLevelJump": 0.1929749331218833
+      "minDepth": 5.756837930959373,
+      "maxDepth": 5.760649682941594,
+      "maxLevelJump": 0.18848142447718175
     },
     {
       "id": "rv-nacar-costas",
-      "samples": 246,
+      "samples": 252,
       "watershed": 0,
       "lake": 5,
       "platform": 0,
-      "minDepth": 5.724623047024921,
-      "maxDepth": 5.76,
+      "minDepth": 5.76,
+      "maxDepth": 38.98721262299606,
       "maxLevelJump": 0
     },
     {
       "id": "rv-valle",
-      "samples": 372,
+      "samples": 387,
       "watershed": 0,
       "lake": 0,
       "platform": 0,
-      "minDepth": 5.638030458180928,
-      "maxDepth": 9.266992915898943,
-      "maxLevelJump": 0.8943499703888698
+      "minDepth": 5.60779922627264,
+      "maxDepth": 9.356628248826091,
+      "maxLevelJump": 0.8782484635474432
     },
     {
       "id": "rv-selva",
-      "samples": 264,
+      "samples": 279,
       "watershed": 0,
       "lake": 0,
       "platform": 0,
-      "minDepth": 5.542393695879213,
-      "maxDepth": 5.910573309207905,
-      "maxLevelJump": 0.7810112210059259
+      "minDepth": 5.530162402901894,
+      "maxDepth": 38.98721262299606,
+      "maxLevelJump": 0.7940876440348177
     },
     {
       "id": "rv-prado",
-      "samples": 138,
+      "samples": 189,
       "watershed": 0,
       "lake": 0,
       "platform": 0,
-      "minDepth": 5.716598962415757,
-      "maxDepth": 5.7600294065877415,
-      "maxLevelJump": 0.02459850811574671
+      "minDepth": 1.5500000474278017,
+      "maxDepth": 5.7600289202213855,
+      "maxLevelJump": 0.0006313580384951223
     }
   ],
   "migratedRoutes": [
@@ -85,153 +85,423 @@
     {
       "route": 0,
       "samples": 280,
-      "minDepth": 3.4834545663403995,
+      "minDepth": 2.0999999999999943,
       "maxLevelJump": 0
     },
     {
       "route": 1,
       "samples": 41,
-      "minDepth": 3.4998289550866986,
+      "minDepth": 0.7332252413265863,
       "maxLevelJump": 0
     },
     {
       "route": 2,
       "samples": 80,
-      "minDepth": 3.4998978284092743,
+      "minDepth": 2.0999999999999943,
       "maxLevelJump": 0
     },
     {
       "route": 3,
       "samples": 165,
-      "minDepth": 2.6114991959633933,
+      "minDepth": 2.591933368244547,
       "maxLevelJump": 0
     },
     {
       "route": 4,
       "samples": 49,
-      "minDepth": 1.8894908853155243,
+      "minDepth": 2.027666472253287,
       "maxLevelJump": 0
     },
     {
       "route": 5,
       "samples": 42,
-      "minDepth": 1.947060231808777,
+      "minDepth": 1.456214772512503,
       "maxLevelJump": 0
     },
     {
       "route": 6,
       "samples": 65,
-      "minDepth": 1.9241473148447596,
+      "minDepth": 1.953202114030688,
       "maxLevelJump": 0
     }
   ],
   "regressions": [
     {
-      "x": -1596,
-      "z": 1429,
+      "x": -2387.69,
+      "z": 1956.514,
       "lod": "near",
-      "triangles": 629,
-      "vertices": 1765,
+      "triangles": 590,
+      "vertices": 350,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2387.69,
+      "z": 1956.514,
+      "lod": "far",
+      "triangles": 590,
+      "vertices": 350,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 2144.154,
+      "z": -2445.051,
+      "lod": "near",
+      "triangles": 610,
+      "vertices": 365,
+      "maxWarp": 7.494005416219807e-16,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 2144.154,
+      "z": -2445.051,
+      "lod": "far",
+      "triangles": 610,
+      "vertices": 365,
+      "maxWarp": 7.494005416219807e-16,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -181.999,
+      "z": -2237.998,
+      "lod": "near",
+      "triangles": 660,
+      "vertices": 403,
       "maxWarp": 1.3877787807814457e-16,
       "overlapChecks": 1156
     },
     {
-      "x": -1596,
-      "z": 1429,
+      "x": -181.999,
+      "z": -2237.998,
       "lod": "far",
-      "triangles": 629,
-      "vertices": 1765,
+      "triangles": 660,
+      "vertices": 403,
       "maxWarp": 1.3877787807814457e-16,
       "overlapChecks": 1156
     },
     {
-      "x": -1501,
-      "z": 1584,
+      "x": 3057.361,
+      "z": 1662.084,
       "lod": "near",
-      "triangles": 593,
-      "vertices": 1677,
+      "triangles": 670,
+      "vertices": 412,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 3057.361,
+      "z": 1662.084,
+      "lod": "far",
+      "triangles": 670,
+      "vertices": 412,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -951.872,
+      "z": 294.157,
+      "lod": "near",
+      "triangles": 623,
+      "vertices": 371,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -951.872,
+      "z": 294.157,
+      "lod": "far",
+      "triangles": 623,
+      "vertices": 371,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 4629.209,
+      "z": 191.621,
+      "lod": "near",
+      "triangles": 610,
+      "vertices": 366,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 4629.209,
+      "z": 191.621,
+      "lod": "far",
+      "triangles": 610,
+      "vertices": 366,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -1922.658040806355,
+      "z": 2239.1741926188874,
+      "lod": "near",
+      "triangles": 722,
+      "vertices": 445,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -1922.658040806355,
+      "z": 2239.1741926188874,
+      "lod": "far",
+      "triangles": 722,
+      "vertices": 445,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -3242.2239246364525,
+      "z": -1552.6305520794879,
+      "lod": "near",
+      "triangles": 846,
+      "vertices": 493,
       "maxWarp": 1.3877787807814457e-16,
       "overlapChecks": 1156
     },
     {
-      "x": -1501,
-      "z": 1584,
+      "x": -3242.2239246364525,
+      "z": -1552.6305520794879,
       "lod": "far",
-      "triangles": 593,
-      "vertices": 1677,
+      "triangles": 846,
+      "vertices": 493,
       "maxWarp": 1.3877787807814457e-16,
       "overlapChecks": 1156
     },
     {
-      "x": -1004,
-      "z": 2165,
+      "x": -2723.0239246364526,
+      "z": -1460.2305520794882,
       "lod": "near",
-      "triangles": 927,
-      "vertices": 2629,
-      "maxWarp": 8.326672684688674e-17,
+      "triangles": 649,
+      "vertices": 381,
+      "maxWarp": 3.4139358007223564e-15,
       "overlapChecks": 1156
     },
     {
-      "x": -1004,
-      "z": 2165,
+      "x": -2723.0239246364526,
+      "z": -1460.2305520794882,
       "lod": "far",
-      "triangles": 927,
-      "vertices": 2629,
-      "maxWarp": 8.326672684688674e-17,
+      "triangles": 649,
+      "vertices": 381,
+      "maxWarp": 3.4139358007223564e-15,
       "overlapChecks": 1156
     },
     {
-      "x": -931,
-      "z": 2282,
+      "x": -2318.2239246364525,
+      "z": -1451.430552079488,
       "lod": "near",
-      "triangles": 574,
-      "vertices": 1666,
-      "maxWarp": 8.326672684688674e-17,
+      "triangles": 709,
+      "vertices": 410,
+      "maxWarp": 3.4139358007223564e-15,
       "overlapChecks": 1156
     },
     {
-      "x": -931,
-      "z": 2282,
+      "x": -2318.2239246364525,
+      "z": -1451.430552079488,
       "lod": "far",
-      "triangles": 574,
-      "vertices": 1666,
-      "maxWarp": 8.326672684688674e-17,
+      "triangles": 709,
+      "vertices": 410,
+      "maxWarp": 3.4139358007223564e-15,
       "overlapChecks": 1156
     },
     {
-      "x": -914,
-      "z": 2335,
+      "x": -2379.8239246364524,
+      "z": -483.43055207948805,
       "lod": "near",
-      "triangles": 764,
-      "vertices": 2236,
+      "triangles": 650,
+      "vertices": 395,
       "maxWarp": 8.326672684688674e-17,
       "overlapChecks": 1156
     },
     {
-      "x": -914,
-      "z": 2335,
+      "x": -2379.8239246364524,
+      "z": -483.43055207948805,
       "lod": "far",
-      "triangles": 764,
-      "vertices": 2236,
+      "triangles": 650,
+      "vertices": 395,
       "maxWarp": 8.326672684688674e-17,
       "overlapChecks": 1156
     },
     {
-      "x": -2309,
-      "z": 1706,
+      "x": -2828.6239246364526,
+      "z": -1671.430552079488,
       "lod": "near",
-      "triangles": 112,
-      "vertices": 308,
+      "triangles": 607,
+      "vertices": 391,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2828.6239246364526,
+      "z": -1671.430552079488,
+      "lod": "far",
+      "triangles": 607,
+      "vertices": 391,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2716.4239246364523,
+      "z": -1629.6305520794879,
+      "lod": "near",
+      "triangles": 365,
+      "vertices": 225,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2716.4239246364523,
+      "z": -1629.6305520794879,
+      "lod": "far",
+      "triangles": 365,
+      "vertices": 225,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2221.4239246364523,
+      "z": -1992.6305520794879,
+      "lod": "near",
+      "triangles": 359,
+      "vertices": 226,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2221.4239246364523,
+      "z": -1992.6305520794879,
+      "lod": "far",
+      "triangles": 359,
+      "vertices": 226,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2670.2239246364525,
+      "z": -1046.630552079488,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
       "maxWarp": 8.326672684688674e-17,
       "overlapChecks": 1156
     },
     {
-      "x": -2309,
-      "z": 1706,
+      "x": -2670.2239246364525,
+      "z": -1046.630552079488,
       "lod": "far",
-      "triangles": 112,
-      "vertices": 308,
+      "triangles": 672,
+      "vertices": 409,
       "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2278.6239246364526,
+      "z": -1772.6305520794879,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2278.6239246364526,
+      "z": -1772.6305520794879,
+      "lod": "far",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 3.4139358007223564e-15,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 1231.1274311065963,
+      "z": -655.755391106751,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 1231.1274311065963,
+      "z": -655.755391106751,
+      "lod": "far",
+      "triangles": 672,
+      "vertices": 409,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -1467.3328925646874,
+      "z": -2652.5395951294518,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -1467.3328925646874,
+      "z": -2652.5395951294518,
+      "lod": "far",
+      "triangles": 672,
+      "vertices": 409,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2308,
+      "z": 100,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2308,
+      "z": 100,
+      "lod": "far",
+      "triangles": 672,
+      "vertices": 409,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2130,
+      "z": 115,
+      "lod": "near",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": -2130,
+      "z": 115,
+      "lod": "far",
+      "triangles": 1152,
+      "vertices": 625,
+      "maxWarp": 8.326672684688674e-17,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 1764,
+      "z": -1464,
+      "lod": "near",
+      "triangles": 691,
+      "vertices": 415,
+      "maxWarp": 1.3877787807814457e-16,
+      "overlapChecks": 1156
+    },
+    {
+      "x": 1764,
+      "z": -1464,
+      "lod": "far",
+      "triangles": 691,
+      "vertices": 415,
+      "maxWarp": 1.3877787807814457e-16,
       "overlapChecks": 1156
     },
     {
@@ -239,7 +509,7 @@
       "z": 1817,
       "lod": "near",
       "triangles": 642,
-      "vertices": 1830,
+      "vertices": 382,
       "maxWarp": 8.326672684688674e-17,
       "overlapChecks": 1156
     },
@@ -248,23 +518,38 @@
       "z": 1817,
       "lod": "far",
       "triangles": 642,
-      "vertices": 1830,
+      "vertices": 382,
       "maxWarp": 8.326672684688674e-17,
       "overlapChecks": 1156
     }
   ],
-  "issues": [],
-  "minDepth": 5.542393695879213,
-  "maxLevelJump": 3.247056654258472,
-  "axisSamples": 1504,
-  "excavationSamples": 7382,
+  "issues": [
+    {
+      "id": "rv-prado",
+      "x": -1228.1594302411759,
+      "z": 2562.339187827441,
+      "depth": 1.5500024848892624,
+      "reason": "shallow axis"
+    },
+    {
+      "id": "rv-prado",
+      "x": -1213.4258320952908,
+      "z": 2561.801769799082,
+      "depth": 1.5500000474278017,
+      "reason": "shallow axis"
+    }
+  ],
+  "minDepth": 1.5500000474278017,
+  "maxLevelJump": 3.2399392161747755,
+  "axisSamples": 1591,
+  "excavationSamples": 7800,
   "maskBytes": 4194304,
   "resident": {
     "residentTiles": 9,
     "maxResidentTiles": 9,
     "heightBytes": 7372800,
-    "lastLoadMs": 6.826999999999316,
-    "totalLoaded": 58,
+    "lastLoadMs": 10.667500000000473,
+    "totalLoaded": 128,
     "sourceSpacing": 4.381846635367762,
     "detailAmplitudeBound": 1.25,
     "worldId": "worldstudio-playable-v1",
@@ -272,7 +557,7 @@
     "nacarBathymetry": {
       "bytes": 373500,
       "gridSpacing": 8,
-      "buildMs": 93.4994999999999,
+      "buildMs": 59.58089999999993,
       "targetMaximumDepth": 80
     },
     "waterLevels": [

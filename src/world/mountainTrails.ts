@@ -1,6 +1,7 @@
 import { MOUNTAIN_TRAILS } from './mountainTrailData';
 import { routeProjection, type BridgeRoute, type RoutePoint } from './mountainRoutes';
 import { waterSurfaceAt } from './geographicFeatures';
+import type {PaintedRoad} from './TerrainRoadMask';
 
 export type MountainTrail={id:string;name:string;from:string;to:string;width:number;points:RoutePoint[];
   crossings:{start:number;end:number}[];
@@ -70,6 +71,23 @@ export function createMountainTrails(heightAt:(x:number,z:number)=>number,bridge
       const previous=merged.at(-1);if(previous&&c.start<=previous.end)previous.end=Math.max(previous.end,c.end);else merged.push(c);
     }
     trail.crossings=merged;
+    for(const {start,end} of merged){
+      const stations=[0];
+      for(let i=start+1;i<=end;i++)
+        stations.push(stations.at(-1)!+Math.hypot(p[i].x-p[i-1].x,p[i].z-p[i-1].z));
+      const length=stations.at(-1)!,west=p[start].y,east=p[end].y;
+      const deck=Math.max(...p.slice(start,end+1).map(point=>point.y))+.25;
+      // The riverbed determines pier depth. The two banks determine the
+      // deck elevation and how far each timber approach needs to climb.
+      const fromBank=(bank:number,distance:number)=>{
+        const run=Math.max(6,1.5*(deck-bank)/.46),t=Math.min(1,distance/run);
+        return bank+(deck-bank)*t*t*(3-2*t);
+      };
+      for(let i=start+1;i<end;i++){
+        const d=stations[i-start],chord=west+(east-west)*d/length;
+        p[i].y=Math.max(p[i].y,chord,Math.min(fromBank(west,d),fromBank(east,length-d)));
+      }
+    }
   }
   return trails;
 }
@@ -94,14 +112,17 @@ export function mountainTrailSurfaceAt(trails:readonly MountainTrail[],x:number,
 
 /** Split at structural crossings so underwater beds receive no road paint. */
 export function groundRoads(trails:readonly MountainTrail[]){
-  const roads:{width:number;points:RoutePoint[]}[]=[];
+  const roads:PaintedRoad[]=[];
   for(const trail of trails){
     let start=0;
+    const startsAtBridge=/:(west|east)$/.test(trail.from),endsAtBridge=/:(west|east)$/.test(trail.to);
     for(const crossing of trail.crossings){
-      if(crossing.start>start)roads.push({width:trail.width,points:trail.points.slice(start,crossing.start+1)});
+      if(crossing.start>start)roads.push({width:trail.width,points:trail.points.slice(start,crossing.start+1),
+        squareStart:start>0||startsAtBridge,squareEnd:true});
       start=crossing.end;
     }
-    if(start<trail.points.length-1)roads.push({width:trail.width,points:trail.points.slice(start)});
+    if(start<trail.points.length-1)roads.push({width:trail.width,points:trail.points.slice(start),
+      squareStart:start>0||startsAtBridge,squareEnd:endsAtBridge});
   }
   return roads;
 }

@@ -34,10 +34,11 @@ export class MapViewport {
         case 'in':this.zoom(state.zoom*1.5);break;
         case 'out':this.zoom(state.zoom/1.5);break;
         case 'reset':Object.assign(state,initialMapView());this.draw();break;
+        case 'horse':
         case 'player':{
-          const player=root.querySelector<HTMLElement>('#map-player');if(!player)return;
-          state.zoom=3;state.x=.5-parseFloat(player.style.left)/100*state.zoom;
-          state.y=.5-parseFloat(player.style.top)/100*state.zoom;this.draw();break;
+          const marker=root.querySelector<HTMLElement>('#map-'+button.dataset.atlas);if(!marker)return;
+          state.zoom=3;state.x=.5-parseFloat(marker.style.left)/100*state.zoom;
+          state.y=.5-parseFloat(marker.style.top)/100*state.zoom;this.draw();break;
         }
       }
     },options);

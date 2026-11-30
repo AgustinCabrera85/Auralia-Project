@@ -56,6 +56,10 @@ export const COAST_FORMATIONS=[
 ] as const;
 
 export const BRIDGE={x:155,z:-133,level:7.8,halfLength:22,halfWidth:6,approachLength:10} as const;
+export const ARROYO_CROSSING={id:'puente-arroyo',name:'Puente del Arroyo',
+  a:{x:BRIDGE.x-.8*BRIDGE.halfLength,z:BRIDGE.z+.6*BRIDGE.halfLength},
+  b:{x:BRIDGE.x+.8*BRIDGE.halfLength,z:BRIDGE.z-.6*BRIDGE.halfLength},
+  width:2*BRIDGE.halfWidth,clearance:1.2,approach:BRIDGE.approachLength,maxApproach:70};
 export const WATERFALL={x:501,z:-1004,topZ:-1007,bottomZ:-1001,top:18,bottom:10,width:23} as const;
 
 const RELIEF_FORMATIONS=[...MOUNTAIN_FORMATIONS,...COAST_FORMATIONS] as const;

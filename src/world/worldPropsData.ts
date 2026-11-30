@@ -9,6 +9,7 @@ import type { VegetationExclusion } from './vegetationData';
 import { insideFoliageForest } from './foliageForestConfig';
 import { nearTerrainSurfaceAt, nearTerrainHeightAt, terrainFootprintAt } from './terrainLod';
 import { activeGeography } from './geography/ActiveGeography';
+import { brisaliaStreetClearance } from './brisaliaLayout';
 
 export const PROP_CONFIG={
   seed:43179,renderRadiusChunks:3,scaleVariation:.2,roadMaskLimit:.38,
@@ -80,6 +81,8 @@ export function propsForChunk(cx:number,cz:number,exclusions:readonly Vegetation
         ?ASSET_CATALOG[kind].referenceScale*(1+PROP_CONFIG.scaleVariation*(2*hash01(cx,cz,seed+2)-1))
         :rockScaleForDiameter(partIndex,rockDiameter!);
       const radius=partIndex===undefined?4:rockDiameter!*.55;
+      const town=activeGeography()?.town;
+      if(town&&brisaliaStreetClearance(x-town.x,z-town.z)<radius+2)continue;
       if(exclusions.some(e=>Math.hypot(x-e.x,z-e.z)<e.radius+radius))continue;
       const support=terrainFootprintAt(x,z,partIndex===undefined?.6:rockDiameter!*.5,gridHeight);
       if(support.maxSlope>(kind==='packRocas'?.9:.62)||

@@ -3,7 +3,7 @@ import { Matrix, Mesh, MultiMaterial, Quaternion, Scene, TransformNode, Vector3 
 import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
 import {Texture} from '@babylonjs/core';
 import { chunkKey, chunkOf, desiredChunks, hash01, MAINLAND } from './terrainData';
-import { VEGETATION_CONFIG, vegetationForChunk, type VegetationExclusion, type VegetationKind, type VegetationPlacement } from './vegetationData';
+import { VEGETATION_CONFIG, vegetationForChunk, vegetationForChunkSteps, type VegetationExclusion, type VegetationKind, type VegetationPlacement } from './vegetationData';
 import { ASSET_CATALOG, BRISALIA_PLANT_ASSETS, DECORATIVE_TREE_ASSETS, HARVESTABLE_TREE_ASSETS, TREE_LOD_PATHS } from './assetCatalog';
 import { TreeColliderSystem, type TreeSurface, type TreeWallHit } from './TreeColliderSystem';
 import { configureFoliageV4Material, configureVegetationMaterial } from './LandscapeAtmosphere';
@@ -40,6 +40,7 @@ export class VegetationSystem {
   private readonly templates=new Map<string,Mesh>();
   private readonly chunks=new Map<string,VegetationPlacement[]>();
   private pending:Cell[]=[];
+  private growing:{key:string;cell:Cell;work:Generator<void,VegetationPlacement[]>}|null=null;
   private center:Cell={cx:0,cz:0};
   private ready=false;
   private disposed=false;
@@ -66,7 +67,7 @@ export class VegetationSystem {
   get instanceCount():number{return this.visibleCount;}
   get farInstanceCount():number{return this.visibleFarCount;}
   get canopyInstanceCount():number{return this.visibleCanopyCount;}
-  get stats(){return {chunks:this.chunks.size,pending:this.pending.length,bufferBuildMs:this.bufferBuildMs,placementMs:this.placementMs,
+  get stats(){return {chunks:this.chunks.size,pending:this.pending.length+(this.growing?1:0),bufferBuildMs:this.bufferBuildMs,placementMs:this.placementMs,
     matrixBytes:this.visibleCount*64,canopyTriangles:[...this.canopySources.values()].reduce((n,m)=>n+m.getTotalIndices()/3,0),
     fullTrees:[...this.sources].filter(([kind])=>kind in DECORATIVE_TREE_ASSETS).reduce((n,[,m])=>n+m.thinInstanceCount,0),
     mediumTrees:this.visibleFarCount,canopyTrees:this.visibleCanopyCount,frontTrees:this.frontTreeCount,
@@ -240,7 +241,10 @@ export class VegetationSystem {
       this.chunks.delete(key);
       changed=true;
     }
-    this.pending=desired.filter(cell=>!this.chunks.has(chunkKey(cell.cx,cell.cz)));
+    if(this.growing&&!keys.has(this.growing.key))this.growing=null;
+    this.pending=desired.filter(cell=>{
+      const key=chunkKey(cell.cx,cell.cz);return key!==this.growing?.key&&!this.chunks.has(key);
+    });
     this.pending.sort((a,b)=>{
       const da=(a.cx+.5-x/MAINLAND.chunkSize)**2+(a.cz+.5-z/MAINLAND.chunkSize)**2;
       const db=(b.cx+.5-x/MAINLAND.chunkSize)**2+(b.cz+.5-z/MAINLAND.chunkSize)**2;
@@ -262,28 +266,44 @@ export class VegetationSystem {
   update(budgetMs=2.5):void{
     if(!this.ready||this.disposed)return;
     const forest=worldForestEnabled(),start=performance.now(),deadline=start+Math.max(0,budgetMs);let generated=0,close=false;
-    if(this.bufferWork){this.advanceBuffers(deadline);return;}
-    while(this.pending.length&&performance.now()<deadline){
-      const cell=this.pending[0],size=MAINLAND.chunkSize;
-      if(activeGeography()&&!activeGeography()!.source.isReady([cell.cx*size-24,cell.cz*size-24,(cell.cx+1)*size+24,(cell.cz+1)*size+24]))break;
-      this.pending.shift();
-      this.chunks.set(chunkKey(cell.cx,cell.cz),vegetationForChunk(cell.cx,cell.cz,this.exclusions()));
-      close ||= Math.hypot(cell.cx-this.center.cx,cell.cz-this.center.cz)<=4;
-      generated++;this.farBatch++;
+    const next=this.growing?.cell??this.pending[0];
+    const nearPending=next&&Math.abs(next.cx-this.center.cx)<=2&&Math.abs(next.cz-this.center.cz)<=2;
+    // Finish nearby placements even during a long visual refresh. Collision
+    // and canopy discovery need the current cells as the player sprints.
+    const placementDeadline=this.bufferWork?(nearPending?start+(deadline-start)*.5:start):deadline;
+    while((this.growing||this.pending.length)&&performance.now()<placementDeadline){
+      if(!this.growing){
+        const cell=this.pending[0],size=MAINLAND.chunkSize;
+        if(activeGeography()&&!activeGeography()!.source.isReady([cell.cx*size-24,cell.cz*size-24,(cell.cx+1)*size+24,(cell.cz+1)*size+24]))break;
+        this.pending.shift();
+        this.growing={cell,key:chunkKey(cell.cx,cell.cz),work:vegetationForChunkSteps(cell.cx,cell.cz,this.exclusions())};
+      }
+      const {cell,key,work}=this.growing;
+      const step=work.next();
+      if(!step.done)continue;
+      this.chunks.set(key,step.value);this.growing=null;
+      if(step.value.length){
+        close ||= Math.hypot(cell.cx-this.center.cx,cell.cz-this.center.cz)<=4;
+        this.farBatch++;
+      }
+      generated++;
       if(!forest||generated>=4)break;
     }
     this.placementMs=performance.now()-start;
-    if(generated&&(close||this.farBatch>=(forest?12:4)||!this.pending.length)){
+    if(this.farBatch&&(close||this.farBatch>=(forest?12:4)||!this.growing&&!this.pending.length)){
       this.farBatch=0;
       this.buffersDirty=true;
     }
     // Heading, movement and streamed placements can all change in one frame.
     // Upload their combined result once, including when the placement queue is empty.
-    if(this.buffersDirty){this.bufferWork=this.buildBuffers();this.bufferWorkMs=0;this.advanceBuffers(deadline);}
+    if(this.buffersDirty&&!this.bufferWork){this.bufferWork=this.buildBuffers();this.bufferWorkMs=0;}
+    if(this.bufferWork)this.advanceBuffers(deadline);
   }
 
   /** Re-evaluate decorative placements after a structure is added or removed. */
   refreshExclusions():void{
+    if(this.growing)this.pending.unshift(this.growing.cell);
+    this.growing=null;
     for(const key of this.chunks.keys()){
       const [cx,cz]=key.split(':').map(Number);
       this.chunks.set(key,vegetationForChunk(cx,cz,this.exclusions()));
@@ -437,6 +457,7 @@ export class VegetationSystem {
 
   dispose():void{
     this.disposed=true;
+    this.growing=null;
     this.bufferWork=null;
     this.pending=[];
     this.chunks.clear();

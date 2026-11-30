@@ -5,59 +5,59 @@
       "bytes": 190784,
       "step": 8,
       "boundaryContacts": 0,
-      "wet": 28471,
-      "fringe": 233
+      "wet": 28450,
+      "fringe": 227
     },
     {
       "id": "gemelas-alta",
       "bytes": 29913,
       "step": 8,
       "boundaryContacts": 0,
-      "wet": 1880,
-      "fringe": 1362
+      "wet": 1894,
+      "fringe": 1376
     }
   ],
   "points": [
     {
       "x": 1760,
       "z": -1460,
-      "height": 0.8830965948552154,
+      "height": 1.3781755511378482,
       "water": {
         "kind": "lake",
         "level": 1,
         "distance": 0,
-        "edge": 0.23380681028956918
+        "edge": 1
       },
       "mask": 1
     },
     {
       "x": 1770,
       "z": -1460,
-      "height": 0.9323353335258302,
+      "height": 1.3785145985771101,
       "water": {
         "kind": "lake",
         "level": 1,
         "distance": 0,
-        "edge": 0.1353293329483396
+        "edge": 1
       },
       "mask": 1
     },
     {
       "x": 1780,
       "z": -1460,
-      "height": 0.7854488201738052,
+      "height": 1.1458582009550589,
       "water": {
         "kind": "lake",
         "level": 1,
         "distance": 0,
-        "edge": 0.4291023596523895
+        "edge": 1
       },
       "mask": 1
     },
     {
       "x": 1800,
       "z": -1450,
-      "height": -0.4821623983695933,
+      "height": -0.8348165278867417,
       "water": {
         "kind": "lake",
         "level": 1,

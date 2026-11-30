@@ -12,6 +12,7 @@ import { visualWaterLevel } from '../water/riverFlow';
 import { lagoonRadius } from '../lagoonData';
 import { getWorldDocument, type PlacedAsset } from './WorldEditState';
 import { treePerchGeometry, type BirdTree } from '../wildlife/BirdHabitat';
+import { updateInstanceBuffer } from '../DynamicInstanceBuffers';
 
 const placementVariation=(id:string):number=>{
   let hash=2166136261;
@@ -30,12 +31,15 @@ export class AuthoredAssets {
   private readonly sources=new Map<string,Mesh[]>();
   private readonly lodSources=new Map<string,Mesh[]>();
   private readonly inFlight=new Map<string,Promise<void>>();
+  private pendingModels:string[]=[];
+  private importBatch:Promise<void>|null=null;
   private readonly idsByMesh=new Map<string,string[]>();
   private readonly groundBases=new Map<string,readonly [number,number][]>();
   private readonly matrixCache=new Map<string,Float32Array>();
   private readonly terrainGrid=new Map<string,number>();
   private lastFocus={x:Infinity,z:Infinity};
   private dirty=true;
+  private placementsEdited=false;
   private wetlandFocus=false;
   private disposed=false;
   private readonly failures=new Set<string>();
@@ -123,7 +127,7 @@ export class AuthoredAssets {
         const meshes=await this.importParts(id,asset.path);
         if(this.disposed)return;
         this.sources.set(id,meshes);
-        this.matrixCache.clear();
+        this.dirty=true;
         if(asset.lodPath){
           try{
             const lod=await this.importParts(id,asset.lodPath,true);
@@ -138,7 +142,7 @@ export class AuthoredAssets {
         console.warn('[Auralia WorldEditor] Asset no disponible:',id,e);
       }finally{
         this.inFlight.delete(id);
-        this.dirty=true;
+        if(this.sources.has(id))this.dirty=true;
       }
     })();
     this.inFlight.set(id,promise);
@@ -146,15 +150,28 @@ export class AuthoredAssets {
   }
 
   async sync(x=this.lastFocus.x,z=this.lastFocus.z):Promise<void>{
-    const names=[...new Set(getWorldDocument().assets.filter(p=>{
+    const distances=new Map<string,number>();
+    for(const p of getWorldDocument().assets){
+      if(this.sources.has(p.assetId)||this.inFlight.has(p.assetId))continue;
       const catalog:AssetDefinition|undefined=Object.prototype.hasOwnProperty.call(ASSET_CATALOG,p.assetId)
         ?ASSET_CATALOG[p.assetId as AssetId]:undefined;
       const distantGround=/^v4(Grass|Meadow)/.test(p.assetId);
-      return Math.hypot(p.x-x,p.z-z)<renderDistanceFor(p,catalog)+(distantGround?20:0);
-    }).map(p=>p.assetId))];
-    await Promise.all(names.map(id=>this.ensure(id)));
+      const distance=Math.hypot(p.x-x,p.z-z);
+      if(distance<renderDistanceFor(p,catalog)+(distantGround?20:0)&&distance<(distances.get(p.assetId)??Infinity))
+        distances.set(p.assetId,distance);
+    }
+    // A reversal replaces unstarted requests. Keep the two active GLB
+    // imports shared with callers waiting for the new selection.
+    this.pendingModels=[...distances.keys()].sort((a,b)=>distances.get(a)!-distances.get(b)!);
+    while(!this.disposed&&(this.pendingModels.length||this.importBatch)){
+      if(!this.importBatch){
+        const batch=this.pendingModels.splice(0,2);
+        this.importBatch=Promise.all(batch.map(id=>this.ensure(id))).then(()=>{}).finally(()=>{this.importBatch=null;});
+      }
+      await this.importBatch;
+    }
   }
-  markDirty():void{this.dirty=true;this.matrixCache.clear();this.terrainGrid.clear();}
+  markDirty():void{this.dirty=true;this.placementsEdited=true;this.matrixCache.clear();this.terrainGrid.clear();}
 
   private heightAtGrid=(x:number,z:number):number=>{
     const key=`${x}:${z}`;
@@ -203,12 +220,17 @@ export class AuthoredAssets {
     const placements=getWorldDocument().assets;
     this.wetlandFocus=placements.some(p=>p.id.startsWith('lagoon-shore-v1-')&&Math.hypot(p.x-x,p.z-z)<200);
     void this.sync(x,z);
-    this.idsByMesh.clear();
+    const byAsset=new Map<string,PlacedAsset[]>();
+    for(const placement of placements){
+      const group=byAsset.get(placement.assetId);
+      if(group)group.push(placement);
+      else byAsset.set(placement.assetId,[placement]);
+    }
     for(const [id,parts] of this.sources){
       const catalog:RenderDefinition|undefined=Object.prototype.hasOwnProperty.call(ASSET_CATALOG,id)?
         ASSET_CATALOG[id as AssetId]:getWorldDocument().models.find(m=>m.id===id);
       const distantGround=/^v4(Grass|Meadow)/.test(id);
-      const nearby=placements.filter(p=>p.assetId===id&&
+      const nearby=(byAsset.get(id)??[]).filter(p=>
         Math.hypot(p.x-x,p.z-z)<renderDistanceFor(p,catalog)+
           (distantGround?(placementVariation(p.id)-.5)*40:0));
       const lodParts=this.lodSources.get(id);
@@ -221,17 +243,19 @@ export class AuthoredAssets {
         for(const [index,part] of batch.entries()){
           const selected=(id==='packRocas'||id==='rocasRectangulares')
             ?items.filter(p=>(p.partIndex??0)===index):items;
+          const previous=this.idsByMesh.get(part.name);
+          if(!this.placementsEdited&&previous?.length===selected.length&&selected.every((p,i)=>p.id===previous[i]))continue;
           const data=new Float32Array(selected.length*16);
           for(const [i,p] of selected.entries())data.set(this.placementMatrix(id,p,catalog),i*16);
-          part.thinInstanceSetBuffer('matrix',selected.length?data:null,16,true);
+          updateInstanceBuffer(part,'matrix',data,16);
           part.isVisible=selected.length>0;
-          if(selected.length)part.thinInstanceRefreshBoundingInfo();
           this.idsByMesh.set(part.name,selected.map(p=>p.id));
         }
       };
       fill(parts,near);
       if(lodParts)fill(lodParts,far);
     }
+    this.placementsEdited=false;
   }
   idFromPick(mesh:Mesh,thinInstanceIndex:number):string|null{
     if(thinInstanceIndex<0)return null;
@@ -262,6 +286,7 @@ export class AuthoredAssets {
   find(id:string):PlacedAsset|undefined{return getWorldDocument().assets.find(p=>p.id===id);}
   dispose():void{
     this.disposed=true;
+    this.pendingModels=[];
     this.foliageWind.dispose();
     for(const parts of this.sources.values())for(const mesh of parts)mesh.dispose(false,false);
     for(const parts of this.lodSources.values())for(const mesh of parts)mesh.dispose(false,false);

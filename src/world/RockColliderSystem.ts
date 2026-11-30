@@ -14,7 +14,7 @@ export type RockSurface={
   height:number;normal:Vector3;rockId:string;kind:PropKind;pieceIndex?:number;
   climbable:boolean;worldHeight:number;worldRadius:number;centerX:number;centerZ:number;
 };
-export type RockWallHit=Omit<RockSurface,'height'>&{point:Vector3;distance:number};
+export type RockWallHit=Omit<RockSurface,'height'>&{point:Vector3;distance:number;topY:number};
 type Collider={placement:PropPlacement;radius:number;height:number;instances:(Mesh|InstancedMesh)[];generated?:boolean;
   water?:{level:number;slopeX:number;slopeZ:number;contact:WaterContact|null}};
 
@@ -150,6 +150,14 @@ export class RockColliderSystem {
     }
   }
 
+  perchCandidates(x:number,z:number,range:number){
+    const rocks:{id:string;x:number;z:number;top:number;radius:number}[]=[];
+    for(const {placement:p,radius,height,instances} of this.colliders.values()){
+      if(radius<.8||radius>55||Math.hypot(x-p.x,z-p.z)>range||!instances[0]?.isEnabled())continue;
+      rocks.push({id:p.id,x:p.x,z:p.z,top:p.y+height,radius});
+    }
+    return rocks;
+  }
   private nearby(x:number,z:number,reach=0,rockId?:string):Set<Mesh|InstancedMesh>{
     // In a fully indexed interior, the triangle cells already do the spatial
     // filtering. Reuse this set instead of scanning every mesh for each foot ray.
@@ -322,7 +330,7 @@ export class RockColliderSystem {
       const entry=this.colliders.get(mesh.metadata?.rockId);
       if(!entry)continue;
       if(normal.x*nx+normal.z*nz>0)normal.scaleInPlace(-1);
-      return {point,distance:hit.distance,normal,rockId:entry.placement.id,
+      return {point,distance:hit.distance,topY:mesh.getBoundingInfo().boundingBox.maximumWorld.y,normal,rockId:entry.placement.id,
         kind:entry.placement.kind,pieceIndex:entry.placement.pieceIndex,
         climbable:entry.placement.climbable===true,worldHeight:entry.height,worldRadius:entry.radius,
         centerX:entry.placement.x,centerZ:entry.placement.z};

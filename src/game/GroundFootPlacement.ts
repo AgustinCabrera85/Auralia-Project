@@ -1,7 +1,7 @@
 import { Matrix, Quaternion, Scene, TransformNode, Vector3, type Observer } from '@babylonjs/core';
 import type { TraversalWorld } from './CharacterTraversalController';
 
-type Leg={upper:TransformNode;knee:TransformNode;foot:TransformNode;clearance:number;up:Vector3;normal:Vector3;side:number};
+type Leg={upper:TransformNode;knee:TransformNode;foot:TransformNode;clearance:number;restZ:number;up:Vector3;normal:Vector3;side:number;plant?:Vector3};
 type Pose={node:TransformNode;rotation:Quaternion};
 
 /** Small, visual-only two-bone IK. Physics and every probe share TraversalWorld.
@@ -10,8 +10,8 @@ type Pose={node:TransformNode;rotation:Quaternion};
 export class GroundFootPlacement {
   private legs:Leg[]=[];
   private poses:Pose[]=[];
-  private before:Observer<Scene>;
-  private after:Observer<Scene>;
+  private before?:Observer<Scene>;
+  private after?:Observer<Scene>;
   private world:TraversalWorld|null=null;
   private offset={x:0,z:0};
   private enabled=false;
@@ -24,7 +24,9 @@ export class GroundFootPlacement {
   constructor(private scene:Scene,private anchor:TransformNode,
     private visual:TransformNode,nodes:readonly TransformNode[],
     // Optional fourth entry: -1 for the actor's left knee, +1 for its right.
-    chains:readonly (readonly [string,string,string,number?])[],private maxAdjust:number){
+    chains:readonly (readonly [string,string,string,number?])[],private maxAdjust:number,
+    private readonly options:{manual?:boolean;plantRadius?:number;
+      stride?:(index:number)=>{weight:number;along:number;lift:number;contact:number}|null}={}){
     anchor.computeWorldMatrix(true);
     for(const [a,b,c,side=0] of chains){
       const upper=nodes.find(n=>n.name===a),knee=nodes.find(n=>n.name===b),foot=nodes.find(n=>n.name===c);
@@ -32,10 +34,13 @@ export class GroundFootPlacement {
       foot.computeWorldMatrix(true);
       const clearance=foot.absolutePosition.y-anchor.absolutePosition.y;
       const up=Vector3.TransformNormal(Vector3.Up(),Matrix.Invert(foot.getWorldMatrix())).normalize();
-      this.legs.push({upper,knee,foot,clearance,up,normal:Vector3.Up(),side});
+      const restZ=Vector3.TransformCoordinates(foot.absolutePosition,Matrix.Invert(anchor.getWorldMatrix())).z;
+      this.legs.push({upper,knee,foot,clearance,restZ,up,normal:Vector3.Up(),side});
     }
-    this.before=scene.onBeforeAnimationsObservable.add(()=>this.restore());
-    this.after=scene.onBeforeRenderObservable.add(()=>this.apply());
+    if(!options.manual){
+      this.before=scene.onBeforeAnimationsObservable.add(()=>this.restore());
+      this.after=scene.onBeforeRenderObservable.add(()=>this.apply());
+    }
   }
 
   update(dt:number,enabled:boolean,world:TraversalWorld,offset:{x:number;z:number}):void{
@@ -43,7 +48,7 @@ export class GroundFootPlacement {
     this.influence=enabled?Math.min(1,this.influence+this.dt/.18):0;
   }
 
-  private restore():void{
+  restore():void{
     for(const p of this.poses)p.node.rotationQuaternion!.copyFrom(p.rotation);
     this.poses=[];this.visual.position.y=0;
   }
@@ -139,31 +144,61 @@ export class GroundFootPlacement {
     leg.foot.computeWorldMatrix(true);
   }
 
-  private apply():void{
+  apply():void{
     this.report=[];
-    if(!this.enabled||!this.world||!this.anchor.isEnabled()){this.pelvis=0;return;}
+    if(!this.enabled||!this.world||!this.anchor.isEnabled()){
+      this.pelvis=0;
+      if(this.options.plantRadius)this.clearSupport();
+      return;
+    }
     const origin=this.point(this.anchor);
-    if(this.lastPosition&&Vector3.DistanceSquared(origin,this.lastPosition)>100)this.pelvis=0;
+    if(this.lastPosition&&Vector3.DistanceSquared(origin,this.lastPosition)>100)this.clearSupport();
     this.lastPosition=origin.clone();
     const inverse=Matrix.Invert(this.anchor.getWorldMatrix());
+    const forward=Vector3.TransformNormal(Vector3.Forward(),this.anchor.getWorldMatrix()).normalize();
     const samples=this.legs.map(leg=>{
       const p=this.point(leg.foot),local=Vector3.TransformCoordinates(p,inverse);
-      return {leg,p,height:local.y-leg.clearance};
+      return {leg,p,local,height:local.y-leg.clearance};
     });
     const base=Math.min(...samples.map(s=>s.height));
-    const targets=samples.flatMap(s=>{
-      const hit=this.world!.ground(s.p.x-this.offset.x,s.p.z-this.offset.z,
+    const targets=samples.flatMap((s,index)=>{
+      let lift=Math.max(0,s.height-base);
+      const target=s.p.clone(),radiusLimit=this.options.plantRadius;
+      const stride=this.options.stride?.(index);
+      if(stride){
+        const dz=(s.leg.restZ+stride.along-s.local.z)*stride.weight;
+        target.addInPlace(forward.scale(dz));
+        // Flex a little more on the uphill swing. World-space probes below
+        // place the supporting paws independently on cambers and slope changes.
+        const swingLift=stride.lift*(1+Math.abs(forward.y)*.5);
+        lift+=(swingLift-lift)*stride.weight;
+      }
+      if(radiusLimit){
+        // Keep the support ankle at its contact point while the body advances.
+        // Release progressively on toe-off and limit extension on long strides.
+        const contact=stride?stride.contact:Math.max(0,1-lift/(this.maxAdjust*.35));
+        if(contact===0)s.leg.plant=undefined;
+        else if(!s.leg.plant && (stride?contact>.6:lift<this.maxAdjust*.08))s.leg.plant=target.clone();
+        const plant=s.leg.plant;
+        if(plant){
+          const dx=plant.x-target.x,dz=plant.z-target.z;
+          const ratio=Math.min(1,radiusLimit/(Math.hypot(dx,dz)||1));
+          plant.x=target.x+dx*ratio;plant.z=target.z+dz*ratio;
+          target.x+=dx*ratio*contact*this.influence;target.z+=dz*ratio*contact*this.influence;
+        }
+      }
+      const hit=this.world!.ground(target.x-this.offset.x,target.z-this.offset.z,
         origin.y+this.maxAdjust+1,2+this.maxAdjust*2,.045);
-      if(!hit||hit.normalY<.45||Math.abs(hit.height-origin.y)>this.maxAdjust*2)return [];
+      const supportY=this.options.stride?target.y-s.leg.clearance-s.height:origin.y;
+      if(!hit||hit.normalY<.45||Math.abs(hit.height-supportY)>this.maxAdjust*2){s.leg.plant=undefined;return [];}
       const radius=this.maxAdjust*.45;
-      const hx=this.world!.ground(s.p.x-this.offset.x+radius,s.p.z-this.offset.z,origin.y+this.maxAdjust+1,2+this.maxAdjust*2,.02);
-      const hz=this.world!.ground(s.p.x-this.offset.x,s.p.z-this.offset.z+radius,origin.y+this.maxAdjust+1,2+this.maxAdjust*2,.02);
+      const hx=this.world!.ground(target.x-this.offset.x+radius,target.z-this.offset.z,origin.y+this.maxAdjust+1,2+this.maxAdjust*2,.02);
+      const hz=this.world!.ground(target.x-this.offset.x,target.z-this.offset.z+radius,origin.y+this.maxAdjust+1,2+this.maxAdjust*2,.02);
       const normal=hx&&hz?new Vector3(-(hx.height-hit.height)/radius,1,-(hz.height-hit.height)/radius).normalize():Vector3.Up();
       // A step edge is not a surface normal: preserve the foot's last sane tilt.
       if(normal.y>.65)Vector3.LerpToRef(s.leg.normal,normal,1-Math.exp(-this.dt*15),s.leg.normal);
-      const lift=Math.max(0,s.height-base);
       const y=hit.height+s.leg.clearance+.018+lift;
-      return [{...s,lift,y,delta:y-s.p.y}];
+      return [{...s,target,lift,y,delta:y-s.p.y}];
     });
     if(!targets.length){this.pelvis=0;return;}
     // Lower the pelvis toward the lower support; IK bends the other leg(s).
@@ -174,7 +209,8 @@ export class GroundFootPlacement {
     for(const t of targets){
       const p=this.point(t.leg.foot);
       const y=p.y+this.influence*Math.max(-this.maxAdjust,Math.min(this.maxAdjust,t.y-p.y));
-      this.solve(t.leg,new Vector3(p.x,y,p.z));
+      const horizontal=this.options.plantRadius?t.target:p;
+      this.solve(t.leg,new Vector3(horizontal.x,y,horizontal.z));
       const planted=this.influence*Math.max(0,1-t.lift/(this.maxAdjust*.65));
       const up=Vector3.TransformNormal(t.leg.up,t.leg.foot.computeWorldMatrix(true)).normalize();
       this.aim(t.leg.foot,up,Vector3.Lerp(up,t.leg.normal,planted).normalize());
@@ -184,8 +220,13 @@ export class GroundFootPlacement {
   }
 
   get status(){return {enabled:this.enabled,pelvis:this.pelvis,feet:this.report};}
+  clearSupport():void{
+    this.pelvis=0;this.lastPosition=null;
+    for(const leg of this.legs){leg.plant=undefined;leg.normal.copyFromFloats(0,1,0);}
+  }
   dispose():void{
-    this.restore();this.scene.onBeforeAnimationsObservable.remove(this.before);
-    this.scene.onBeforeRenderObservable.remove(this.after);
+    this.restore();
+    if(this.before)this.scene.onBeforeAnimationsObservable.remove(this.before);
+    if(this.after)this.scene.onBeforeRenderObservable.remove(this.after);
   }
 }

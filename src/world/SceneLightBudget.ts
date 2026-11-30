@@ -4,6 +4,8 @@ import { shareTextureSourceBuffers } from './SharedTextureBuffers';
 
 const scenes=new WeakSet<Scene>();
 const budgets=new WeakMap<Material,number>();
+const guarded=new WeakSet<Material>();
+const imports=new WeakMap<Scene,number>();
 type LitMaterial=PBRMaterial|StandardMaterial;
 const lit=(material:Material):material is LitMaterial=>
   material instanceof PBRMaterial||material instanceof StandardMaterial;
@@ -22,27 +24,61 @@ export function setMaterialLightBudget(material:Material,lights:number):void {
   if(material.maxSimultaneousLights!==budget)material.maxSimultaneousLights=budget;
 }
 
-/** Babylon 9.32's glTF loader raises EVERY scene material's light limit to
- * scene.lights.length at the end of each import, even for disabled/scoped lights.
- * Restore our budgets synchronously in onReady, before the next render compiles
- * another variant. Do not patch the loader or clear live shader caches.
- */
-registerGLTFExtension('AURALIA_scene_light_budget',false,loader=>({
-  name:'AURALIA_scene_light_budget',enabled:true,
-  onReady(){
-    const scene=loader.babylonScene;
-    if(!scenes.has(scene))return;
-    shareTextureSourceBuffers(scene.textures);
-    for(const material of scene.materials)if(lit(material)){
-      const budget=budgets.get(material)??4;
-      if(material.maxSimultaneousLights!==budget)material.maxSimultaneousLights=budget;
+// Babylon 9.32 assigns max(current, scene.lights.length) to every scene
+// material at the end of each glTF import. Each changed setter scans every
+// submesh, even if the next callback immediately restores the original limit.
+// Filter that automatic promotion on our own materials, keeping Babylon's
+// original accessors for real changes, including explicitly requested budgets.
+function guardImportLightBudget(material:Material):void {
+  if(!lit(material)||guarded.has(material))return;
+  let owner:object|null=Object.getPrototypeOf(material);
+  while(owner&&!Object.hasOwn(owner,'maxSimultaneousLights'))owner=Object.getPrototypeOf(owner);
+  const accessor=owner&&Object.getOwnPropertyDescriptor(owner,'maxSimultaneousLights');
+  if(!accessor?.get||!accessor.set)return;
+  const read=accessor.get,write=accessor.set;
+  Object.defineProperty(material,'maxSimultaneousLights',{
+    configurable:true,enumerable:accessor.enumerable,get:read,
+    set(this:LitMaterial,value:number){
+      const scene=this.getScene();
+      if(imports.has(scene)&&value===scene.lights.length&&value>read.call(this)&&value!==(budgets.get(this)??4))return;
+      write.call(this,value);
     }
-  },
-  dispose(){}
-}));
+  });
+  guarded.add(material);
+}
+
+registerGLTFExtension('AURALIA_scene_light_budget',false,loader=>{
+  let activeScene:Scene|null=null;
+  const finish=()=>{
+    if(!activeScene)return;
+    const count=imports.get(activeScene)!-1;
+    if(count)imports.set(activeScene,count);else imports.delete(activeScene);
+    activeScene=null;
+  };
+  return {name:'AURALIA_scene_light_budget',enabled:true,
+    onLoading(){
+      const scene=loader.babylonScene;
+      if(!scenes.has(scene))return;
+      activeScene=scene;imports.set(scene,(imports.get(scene)??0)+1);
+      for(const material of scene.materials)guardImportLightBudget(material);
+    },
+    onReady(){
+      if(!activeScene)return;
+      try{
+        shareTextureSourceBuffers(activeScene.textures);
+        for(const material of activeScene.materials)if(lit(material)){
+          const budget=budgets.get(material)??4;
+          if(material.maxSimultaneousLights!==budget)material.maxSimultaneousLights=budget;
+        }
+      }finally{finish();}
+    },
+    dispose:finish
+  };
+});
 
 export function installSceneLightBudget(scene:Scene):void {
   if(scenes.has(scene))return;
   scenes.add(scene);
+  scene.onNewMaterialAddedObservable.add(guardImportLightBudget);
   scene.onDisposeObservable.addOnce(()=>scenes.delete(scene));
 }

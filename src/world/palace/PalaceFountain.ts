@@ -1,5 +1,7 @@
 import {DirectionalLight,Effect,Mesh,Scene,ShaderMaterial,ShadowGenerator,TransformNode,Vector3,VertexData,type Observer,type PBRMaterial} from '@babylonjs/core';
-import {PALACE_FOUNTAIN,palaceFountainGeometry,palaceOverflowGeometry,palaceReservoirGeometry} from './PalaceFountainGeometry';
+import {PALACE_FOUNTAIN} from './PalaceFountainGeometry';
+import type {compilePalace} from './PalaceWorker';
+import {setLightEnabled} from '../SceneLightBudget';
 
 const vertex=`precision highp float;
 attribute vec3 position;attribute vec3 normal;attribute vec2 uv;
@@ -70,10 +72,11 @@ export class PalaceFountain{
   private detailSun:DirectionalLight|null=null;
   private detailShadows:ShadowGenerator|null=null;
   private disposed=false;
-  constructor(private scene:Scene,parent:TransformNode,position:Vector3,materials:Map<string,PBRMaterial>,private sourceSun?:DirectionalLight){
+  constructor(private scene:Scene,parent:TransformNode,position:Vector3,materials:Map<string,PBRMaterial>,
+    geometry:ReturnType<typeof compilePalace>['fountain'],private sourceSun?:DirectionalLight){
     this.root=new TransformNode('palace:fountain',scene);this.root.parent=parent;this.root.position.copyFrom(position);
     this.root.metadata={design:'round-stone-fountain-with-golden-canary',planDiameter:PALACE_FOUNTAIN.diameter,planHeight:PALACE_FOUNTAIN.height};
-    for(const part of palaceFountainGeometry()){
+    for(const part of geometry.parts){
       const m=new Mesh('palace:fountain:'+part.id,scene),v=new VertexData();Object.assign(v,part.data);v.applyToMesh(m);
       m.material=materials.get(part.material)!;m.parent=this.root;m.receiveShadows=true;m.isPickable=true;m.metadata={palace:true};
       m.layerMask|=0x10000000;m.computeWorldMatrix(true);m.freezeWorldMatrix();this.meshes.push(m);if(part.solid)this.colliders.push(m);
@@ -101,9 +104,9 @@ export class PalaceFountain{
     };
     this.water=material('palace:fountain:water',0);this.flow=material('palace:fountain:cascades',1);
     for(const [name,data,mat,order] of [
-      ['reservoirs',palaceReservoirGeometry(),this.water,0],
-      ['overflow-lower',palaceOverflowGeometry(),this.flow,1],
-      ['overflow-upper',palaceOverflowGeometry(true),this.flow,2],
+      ['reservoirs',geometry.reservoir,this.water,0],
+      ['overflow-lower',geometry.lower,this.flow,1],
+      ['overflow-upper',geometry.upper,this.flow,2],
     ] as const){
       const m=new Mesh('palace:fountain:'+name,scene),v=new VertexData();Object.assign(v,data);v.applyToMesh(m);
       m.material=mat;m.parent=this.effects;m.isPickable=false;m.alphaIndex=order;m.layerMask|=0x10000000;
@@ -112,7 +115,7 @@ export class PalaceFountain{
     // render clock, including while the player stands still beside the basin.
     this.renderObserver=scene.onBeforeRenderObservable.add(()=>{
       const now=performance.now(),dt=Math.min(.1,Math.max(0,(now-this.lastFrame)/1000));this.lastFrame=now;
-      const enabled=this.effects.isEnabled();this.detailSun?.setEnabled(enabled);
+      const enabled=this.effects.isEnabled();if(this.detailSun)setLightEnabled(this.detailSun,enabled);
       if(!enabled)return;this.clock+=dt;
       for(const m of [this.water,this.flow]){m.setFloat('time',this.clock);m.setVector3('eye',scene.activeCamera?.globalPosition??Vector3.Zero());}
     });
@@ -122,7 +125,7 @@ export class PalaceFountain{
     const p=this.root.getAbsolutePosition(),visible=active&&Math.hypot(focus.x-p.x,focus.y-p.y,focus.z-p.z)<110;
     this.effects.setEnabled(visible);
     if(this.detailSun&&this.detailShadows&&this.sourceSun){
-      const sun=this.detailSun,source=this.sourceSun;sun.setEnabled(visible);sun.direction.copyFrom(source.direction);
+      const sun=this.detailSun,source=this.sourceSun;setLightEnabled(sun,visible);sun.direction.copyFrom(source.direction);
       sun.diffuse.copyFrom(source.diffuse);sun.intensity=source.intensity;sun.shadowEnabled=visible&&source.shadowEnabled;
       sun.position.copyFrom(p).addInPlaceFromFloats(0,this.root.absoluteScaling.y,0).subtractInPlace(sun.direction.normalizeToNew().scale(120));
       this.detailShadows.getShadowMap()!.renderList=source.getShadowGenerator()?.getShadowMap()?.renderList??this.meshes;

@@ -1,8 +1,10 @@
-import { Color3, Color4, ImageProcessingConfiguration, Light, Mesh, Scene, StandardMaterial, Texture, TransformNode, Vector3, VertexData, type AbstractMesh } from '@babylonjs/core';
+import { Color3, Color4, ImageProcessingConfiguration, Light, Mesh, Scene, ShaderMaterial, StandardMaterial, Texture, TransformNode, Vector3, VertexData, type AbstractMesh } from '@babylonjs/core';
 import { RockColliderSystem } from './RockColliderSystem';
 import { buildCaveMouth } from './cavePortalGeometry';
 import { VOLCANIC_CAVE, type CaveGeometry } from './volcanicCaveData';
 import { IgneousRealm, type IgneousLoader } from './IgneousRealm';
+import { createCrisolLavaLake, touchesCrisolLava } from './CrisolLavaLake';
+import { CRISOL_LAKE } from './CrisolCaldera';
 
 /** Volcano portal and reversible exterior isolation around the imported realm. */
 export class VolcanicCaveSystem {
@@ -16,6 +18,7 @@ export class VolcanicCaveSystem {
   private readonly interiorCandidates=()=>this.renderCandidates;
   readonly entrance:{x:number;z:number};
   private exterior:TransformNode|null=null;
+  private lavaLake:Mesh|null=null;
   private active=false;
   occludesExterior=false;
   private entranceY=0;
@@ -27,7 +30,7 @@ export class VolcanicCaveSystem {
   private atmosphere:{color:Color3;clear:Color4;density:number;mode:number}|null=null;
   private exteriorRendering:{exposure:number;toneMappingEnabled:boolean;toneMappingType:number;environment:Scene['environmentTexture']}|null=null;
   constructor(private readonly scene:Scene,private readonly heightAt:(x:number,z:number)=>number,
-    geographic=true,textures=true,loader?:IgneousLoader){
+    private readonly geographic=true,textures=true,loader?:IgneousLoader){
     this.entrance=geographic?VOLCANIC_CAVE.entrance:VOLCANIC_CAVE.legacyEntrance;
     this.entranceYaw=geographic?VOLCANIC_CAVE.entranceYaw:0;
     this.stone=new StandardMaterial('crisol-basalto-exterior',scene);
@@ -61,7 +64,11 @@ export class VolcanicCaveSystem {
       this.buildEntrance();
     }
     this.exterior?.setEnabled(near&&!this.inside);
-
+    const lakeVisible=this.geographic&&active&&!this.inside&&
+      (x-CRISOL_LAKE.x)**2+(z-CRISOL_LAKE.z)**2<2400**2;
+    if(lakeVisible&&!this.lavaLake)
+      this.lavaLake=createCrisolLavaLake(this.scene,!!this.stone.diffuseTexture);
+    this.lavaLake?.setEnabled(lakeVisible);
   }
   private buildEntrance():void{
     const root=new TransformNode('crisol-boca-exterior',this.scene);this.exterior=root;
@@ -91,7 +98,7 @@ export class VolcanicCaveSystem {
     let spawn:Vector3;
     try{spawn=this.realm.spawn(checkpoint);}catch(error){this.realm.setActive(false);throw error;}
     this.realm.checkpointId=checkpoint;this.realm.checkpoint.copyFrom(spawn);
-    this.active=true;this.occludesExterior=true;this.exterior?.setEnabled(false);
+    this.active=true;this.occludesExterior=true;this.exterior?.setEnabled(false);this.lavaLake?.setEnabled(false);
     const image=this.scene.imageProcessingConfiguration;
     this.exteriorRendering??={exposure:image.exposure,toneMappingEnabled:image.toneMappingEnabled,
       toneMappingType:image.toneMappingType,environment:this.scene.environmentTexture};
@@ -147,8 +154,16 @@ export class VolcanicCaveSystem {
     this.scene.fogColor.copyFrom(a.color);this.scene.clearColor.copyFrom(a.clear);this.scene.fogDensity=a.density;
     this.scene.fogMode=a.mode;this.atmosphere=null;
   }
-  update(dt:number,p:Vector3,characters:readonly TransformNode[],grounded:boolean,_daylight=1):Vector3|null{
-    if(!this.inside)return null;
+  update(dt:number,p:Vector3,characters:readonly TransformNode[],grounded:boolean,daylight=1):Vector3|null{
+    if(!this.inside){
+      if(!this.lavaLake?.isEnabled())return null;
+      if(this.lavaLake.material instanceof ShaderMaterial)this.lavaLake.material.setFloat('daylight',daylight);
+      if(touchesCrisolLava(p.x,p.y,p.z)){
+        const {x,z}=CRISOL_LAKE.refuge;
+        return new Vector3(x,this.heightAt(x,z)+.06,z);
+      }
+      return null;
+    }
     this.excludeExteriorLights();
     this.atmosphere??={color:this.scene.fogColor.clone(),clear:this.scene.clearColor.clone(),density:this.scene.fogDensity,
       mode:this.scene.fogMode};
@@ -165,7 +180,7 @@ export class VolcanicCaveSystem {
   cameraObstruction(from:Vector3,to:Vector3){return this.realm.cameraObstruction(from,to);}
   dispose():void{
     this.leave();this.realm.dispose();this.entranceColliders.dispose();this.exterior?.dispose();
-    this.stone.diffuseTexture?.dispose();this.stone.dispose();this.dark.dispose();
+    this.lavaLake?.dispose();this.stone.diffuseTexture?.dispose();this.stone.dispose();this.dark.dispose();
   }
 }
 const TRAVERSAL_HEIGHT=3.8;

@@ -60,7 +60,7 @@ for(const [x,z] of [[-670,-1320],[-420,-1040]]){
   assert.ok(bridgeSurfaceAt(bridges,x,z).height>water.level+6,'bridge clears the river');
 }
 for(const p of MOUNTAIN_PORTALS)for(const b of bridges)
-  if(Math.abs(p.z-b.points[0].z)<1)assert.equal(bridgeRailBlocks(b,p.x,p.z+4),false,'cave access has an opening');
+  if(Math.abs(p.z-b.points[0].z)<1)assert.equal(bridgeRailBlocks(b,p.x,p.z+4),true,'retired cave entrances leave the exterior guardrail continuous');
 for(const f of d.LAGOON_FALLS){
   for(let i=0;i<=40;i++){
     const t=i/40,x=f.x,z=f.z+f.run*t,y=f.top-(f.top-f.bottom)*t*t;

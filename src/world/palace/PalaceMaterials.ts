@@ -18,14 +18,33 @@ export async function palaceMaterials(scene:Scene,floorHeight=0){
     worker.onerror=e=>{worker.terminate();reject(new Error(e.message));};
     worker.postMessage({stone:stoneDetail,clay:clayDetail},[stoneDetail.buffer,clayDetail.buffer]);
   });
+  // A single copy serves every material using the same surface. Cross a real
+  // frame boundary between uploads and mip generation while the player moves.
+  const textures=new Map<PalaceSurface,{albedo:RawTexture;normal:RawTexture;orm:RawTexture}>();
+  const upload=async(surface:PalaceSurface,name:string,bytes:Uint8Array,gamma:boolean)=>{
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    const {size}=surfaces[surface];
+    const texture=RawTexture.CreateRGBATexture(bytes,size,size,scene,true,false,Texture.TRILINEAR_SAMPLINGMODE);
+    texture.name='palace:'+surface+':'+name;texture.gammaSpace=gamma;
+    texture.wrapU=texture.wrapV=Texture.WRAP_ADDRESSMODE;texture.anisotropicFilteringLevel=8;
+    return texture;
+  };
+  for(const surface of Object.keys(surfaces) as PalaceSurface[]){
+    const maps=surfaces[surface];
+    const albedo=await upload(surface,'albedo',maps.albedo,true);
+    const normal=await upload(surface,'normal-height',maps.normalHeight,false);
+    const orm=await upload(surface,'occlusion-roughness-metallic',maps.orm,false);
+    textures.set(surface,{albedo,normal,orm});
+  }
   const result=new Map<string,PBRMaterial>();
   const make=(name:string,color:string,surface?:PalaceSurface)=>{
-    const m=new PBRMaterial('palace:'+name,scene);m.albedoColor=Color3.FromHexString(color);m.metallic=0;m.roughness=.82;m.environmentIntensity=.46;
+    const m=new PBRMaterial('palace:'+name,scene);
+    // These materials are unattached until the palette is complete.
+    m.blockDirtyMechanism=true;
+    m.albedoColor=Color3.FromHexString(color);m.metallic=0;m.roughness=.82;m.environmentIntensity=.46;
     if(surface){
-      const maps=surfaces[surface],texture=(name:string,bytes:Uint8Array,gamma:boolean)=>{
-        const t=RawTexture.CreateRGBATexture(bytes,maps.size,maps.size,scene,true,false,Texture.TRILINEAR_SAMPLINGMODE);t.name='palace:'+surface+':'+name;t.gammaSpace=gamma;t.wrapU=t.wrapV=Texture.WRAP_ADDRESSMODE;t.anisotropicFilteringLevel=8;return t;
-      };
-      m.albedoTexture=texture('albedo',maps.albedo,true);m.bumpTexture=texture('normal-height',maps.normalHeight,false);m.metallicTexture=texture('occlusion-roughness-metallic',maps.orm,false);
+      const maps=surfaces[surface],set=textures.get(surface)!;
+      m.albedoTexture=set.albedo;m.bumpTexture=set.normal;m.metallicTexture=set.orm;
       m.useRoughnessFromMetallicTextureAlpha=false;m.useRoughnessFromMetallicTextureGreen=true;m.useMetallnessFromMetallicTextureBlue=true;m.useAmbientOcclusionFromMetallicTextureRed=true;m.roughness=1;
       const dressed=['limestone','cutstone','flagstone','masonry'].includes(surface);
       // RGB perturbs the lighting normal; alpha drives a second, view-dependent
@@ -38,7 +57,7 @@ export async function palaceMaterials(scene:Scene,floorHeight=0){
   };
   make('floorOak','#ffffff','floorboards');make('plaster','#ffffff');make('stone','#d9c9aa','limestone');make('oak','#ffffff');make('roof','#ffffff','clay');make('paving','#ffffff','flagstone');make('masonry','#ffffff','masonry');make('stairStone','#d5c4a5','cutstone');
   for(const [name,color] of [['roofTile','#ffffff'],['roofHoney','#ffdfb2'],['roofRusset','#d9a48b']]){
-    const m=result.get('roof')!.clone('palace:'+name)!;m.albedoColor=Color3.FromHexString(color);setMaterialLightBudget(m,5);result.set(name,m);
+    make(name,color,'clay');
   }
   make('trim','#cdbb9c','cutstone');make('column','#d2c2a5','cutstone');
   const photographic=(name:string,color:string,normal:string,orm:string,sx:number,sy:number,bump:number)=>{
@@ -81,7 +100,8 @@ export async function palaceMaterials(scene:Scene,floorHeight=0){
   ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(128,400);ctx.bezierCurveTo(67,361,45,322,55,281);ctx.moveTo(128,400);ctx.bezierCurveTo(189,361,211,322,201,281);ctx.stroke();
   for(const [x,y] of [[61,312],[80,347],[103,374],[195,312],[176,347],[153,374]])for(let i=0;i<5;i++){
     const a=i*Math.PI*2/5;ctx.fillStyle=i%2?'#f6bbc0':'#f5d4ce';ctx.beginPath();ctx.arc(x+Math.cos(a)*8,y+Math.sin(a)*8,7,0,Math.PI*2);ctx.fill();}
-  texture.wrapU=texture.wrapV=Texture.CLAMP_ADDRESSMODE;texture.update();banner.albedoTexture?.dispose();banner.albedoTexture=texture;banner.backFaceCulling=false;
+  texture.wrapU=texture.wrapV=Texture.CLAMP_ADDRESSMODE;texture.update();banner.albedoTexture=texture;banner.backFaceCulling=false;
+  for(const material of result.values())material.blockDirtyMechanism=false;
   return result;
 }
 

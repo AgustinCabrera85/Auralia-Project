@@ -83,6 +83,11 @@ export class LocalStorageSaveRepository implements SaveRepository {
       if (!p || (p.zone!=='brisalia'&&p.zone!=='luciernagas') ||
           !Number.isFinite(p.x)||!Number.isFinite(p.z)||Math.abs(p.x)>10000||Math.abs(p.z)>10000) return false;
     }
+    if(obj.horsePosition!==undefined){
+      const h=obj.horsePosition;
+      if(!h||!Number.isFinite(h.x)||!Number.isFinite(h.z)||!Number.isFinite(h.yaw)||
+        Math.abs(h.x)>10000||Math.abs(h.z)>10000)return false;
+    }
     return obj.structures.every(s => s && typeof s.id === 'string' &&
       ['foundation','floor','wall','stone-wall','metal-wall','door-wall','window-wall',
         'roof','roof-section','post'].includes(s.type) &&

@@ -6,6 +6,8 @@ import type { GeographicBounds } from './GeographicSource';
 import type { RiverStrip } from './StudioRivers';
 import type { InlandWaterMask } from '../water/InlandWaterMask';
 
+export type HorizonLagoon={bounds:GeographicBounds;level:number};
+
 /** One geography per game session, like WorldEditState. A page reload switches
  * worlds; editor tools and the original game keep the null/default context. */
 export interface ActiveWorldGeography {
@@ -18,12 +20,17 @@ export interface ActiveWorldGeography {
   /** Metadata waterline, including dry banks; mesh clipping uses real terrain. */
   waterFieldAt?(x:number,z:number):WaterSample|null;
   oceanExclusion?:InlandWaterMask;
+  readonly tidalMouths?:readonly {x:number;z:number;width:number}[];
   /** World-space waterfall footprints consumed by the streamed pool material. */
   readonly waterImpacts?:readonly {x:number;z:number;radius:number;strength:number}[];
   /** Conservative inland-water mask; must not require resident height sectors. */
   waterMaskAt?(x:number,z:number):boolean;
-  flowAt(x:number,z:number):FlowSample;
+  flowAt(x:number,z:number,depthAt?:(x:number,z:number)=>number):FlowSample;
   waterNear(cx:number,cz:number,size:number):boolean;
+  basinWaterNear?(cx:number,cz:number,size:number):boolean;
+  horizonLagoonAt?(x:number,z:number):HorizonLagoon|null;
+  /** Two native basins, packed as centre XZ and inverse world radii for rendering. */
+  readonly riverLodBasins?:number[];
   riverStrips?(bounds:GeographicBounds):Iterable<RiverStrip>;
   riverLevelAt?(x:number,z:number):number|null;
   ownsLagoon(x:number,z:number):boolean;

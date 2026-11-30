@@ -18,7 +18,8 @@ try{
     const source=readFileSync(new URL(`../src/${path}.ts`,import.meta.url),'utf8');
     const js=ts.transpileModule(source,{compilerOptions:{
       target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext
-    }}).outputText.replace("from '../world/water/WaterOptics'","from './santi-WaterOptics.mjs'");
+    }}).outputText.replace("from '../world/water/WaterOptics'","from './santi-WaterOptics.mjs'")
+      .replace("from './InlandWaterSurface'","from '../src/world/water/InlandWaterSurface.ts'");
     writeFileSync(blurFiles[i],js);
   }
   ({SpeedBlurEnvelope,SpeedMotionBlur}=await import(pathToFileURL(blurFiles[1]).href));
@@ -71,6 +72,12 @@ blurEffect.triggerDoubleJump();blurEffect.update(.016,false);
 assert.equal(blurEffect.active,true,'jump impulse attaches the postprocess');
 for(let i=0;i<40;i++)blurEffect.update(.016,false);
 assert.equal(blurEffect.active,false,'idle rendering detaches the postprocess');
+blurEffect.update(.04,'gallop');
+assert.equal(blurEffect.active,true,'galloping attaches the wind effect on dry land');
+blurEffect.update(.04,false);
+assert.equal(blurEffect.active,true,'the wind trails fade on release');
+for(let i=0;i<35;i++)blurEffect.update(.04,false);
+assert.equal(blurEffect.active,false,'the camera releases the gallop pass at rest');
 blurEffect.dispose();
 const url='data:application/octet-stream;base64,'+bytes.toString('base64');
 const asset=await LoadAssetContainerAsync(url,scene);
@@ -136,6 +143,7 @@ for(const [index,name] of modules.entries()){
     .replace("from './traversalRules'","from './santi-traversalRules.mjs'")
     .replace("from './SantiCatalog'","from './santi-SantiCatalog.mjs'")
     .replace("from './SantiFlamePose'","from './santi-SantiFlamePose.mjs'")
+    .replace("from './SantiRiderPose'","from '../src/game/SantiRiderPose.ts'")
     .replace("from '../world/GpuAssets'","from './santi-GpuAssets.mjs'")
     .replace("from './gpuAssetManifest'","from './santi-gpuAssetManifest.mjs'")
     .replace("from './BrisaliaSwordVisual'","from './santi-BrisaliaSwordVisual.mjs'");

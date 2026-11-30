@@ -1,4 +1,4 @@
-import { BRISALIA_BUILDINGS, BRISALIA_PATHS, BRISALIA_SCALE, brisaliaApproach } from './brisaliaLayout';
+import { BRISALIA_BUILDINGS, BRISALIA_WALKABLE_ROUTES, BRISALIA_SCALE, BRISALIA_FISHING_BANK, BRISALIA_LANDING, brisaliaApproach } from './brisaliaLayout';
 import type { WayfindingAsset } from './wayfindingAssets';
 
 export type GuidePoint=readonly [number,number];
@@ -54,16 +54,20 @@ export function brisaliaWayfinding(origin:{x:number;z:number}):WayfindingSite[]{
   const S=BRISALIA_SCALE,metric=(x:number,z:number):GuidePoint=>[x*S,z*S];
   const entry=(id:string)=>brisaliaApproach(BRISALIA_BUILDINGS.find(b=>b.id===id)!);
   const destinations={posada:{label:'Posada',at:entry('B02')},
-    taller:{label:'Taller',at:entry('B04')},centro:{label:'Centro',at:metric(-10,-65)},salida:{label:'Acceso sur',at:metric(1,10)}};
+    taller:{label:'Taller',at:entry('B04')},centro:{label:'Centro',at:metric(-10,-65)},salida:{label:'Acceso sur',at:metric(1,10)},
+    monasterio:{label:'Monasterio',at:entry('B27')},ribera:{label:'Pasarela del Río',at:metric(BRISALIA_LANDING.start,BRISALIA_LANDING.z)},
+    pesquero:{label:'Pesquero',at:metric(BRISALIA_FISHING_BANK.x,BRISALIA_FISHING_BANK.z)}};
   const sites:{id:string;asset:WayfindingAsset;at:GuidePoint;junction:GuidePoint;location:string;yaw:number;dest:(keyof typeof destinations)[]}[]=[
     {id:'welcome',asset:'wayfindingBoard',at:metric(4.8,4),junction:metric(1,4),location:'Acceso sur',yaw:Math.PI,dest:['centro','posada','taller']},
     {id:'welcome-lamp',asset:'wayfindingLamp',at:metric(4.8,7.1),junction:metric(1,4),location:'Acceso sur',yaw:Math.PI,dest:[]},
     {id:'south-bend',asset:'wayfindingPointer2',at:metric(-13.4,-6.6),junction:metric(-10,-10),location:'Camino sur',yaw:Math.PI,dest:['centro','salida']},
-    {id:'central',asset:'wayfindingBoard',at:metric(20.7,-61.4),junction:metric(17,-65),location:'Cruce central',yaw:0,dest:['salida','posada','taller']},
-    {id:'central-lamp',asset:'wayfindingLamp',at:metric(21.2,-68.6),junction:metric(17,-65),location:'Cruce central',yaw:Math.PI,dest:[]},
+    {id:'central',asset:'wayfindingBoard',at:metric(20.7,-60),junction:metric(17,-65),location:'Cruce central',yaw:0,dest:['ribera','monasterio','taller']},
+    {id:'central-lamp',asset:'wayfindingLamp',at:metric(23,-69),junction:metric(17,-65),location:'Cruce central',yaw:Math.PI,dest:[]},
+    {id:'upper-lane',asset:'wayfindingBoard',at:metric(-91.8,-99),junction:metric(-88,-95),location:'Camino Alto',yaw:2.8,dest:['monasterio','centro','posada']},
+    {id:'river-lane',asset:'wayfindingPointer1',at:metric(177,-48),junction:metric(178,-53),location:'Bajada al río',yaw:1.36,dest:['pesquero']},
   ];
   return sites.map(s=>{
-    const routes=s.dest.map(id=>{const d=destinations[id],points=traceRoadRoute(BRISALIA_PATHS,s.junction,d.at);
+    const routes=s.dest.map(id=>{const d=destinations[id],points=traceRoadRoute(BRISALIA_WALKABLE_ROUTES,s.junction,d.at);
       return {label:d.label,points:points.map(([x,z])=>[x+origin.x,z+origin.z] as const),distance:points.slice(1).reduce((sum,p,i)=>sum+distance(p,points[i]),0)};});
     return {id:s.id,asset:s.asset,at:[s.at[0]+origin.x,s.at[1]+origin.z],region:'Brisalia',location:s.location,yaw:s.yaw,routes};
   });

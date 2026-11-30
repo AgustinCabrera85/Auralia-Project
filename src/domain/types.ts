@@ -1,6 +1,7 @@
 import type { ZoneId } from '../data/world';
 import { START_HOUR } from '../world/climate/ClimateModel';
 import type { AbilityProgress } from './abilities/types';
+import { normalizeAdventure, type Adventure } from './adventure';
 
 export type ItemId = 'wood' | 'stone' | 'copper' | 'spark' | 'fireCrystal' | 'hammer' | 'pickaxe' | 'lantern' | 'sword';
 export const EQUIPMENT_IDS=['unarmed','sword','pickaxe','hammer','lantern'] as const;
@@ -32,6 +33,7 @@ export type SaveGameV1 = {
   version: 1;
   /** Learned powers are permanent, independent of consumable crafting crystals. */
   abilities?:AbilityProgress;
+  adventure?:Adventure;
   zone: ZoneId;
   inventory: Inventory;
   /** The selected combat or tool mode. Old saves default to unarmed. */
@@ -48,6 +50,7 @@ export type SaveGameV1 = {
   environment?: { elapsedHours:number };
   /** Opcional para abrir guardados v0.1 sin migración destructiva. */
   playerPosition?: {zone: ZoneId; x: number; z: number; realm?:string};
+  horsePosition?: {x:number;z:number;yaw:number};
   createdAt: string;
   updatedAt: string;
 };
@@ -69,7 +72,7 @@ export function newGame(): SaveGameV1 {
   const now = new Date().toISOString();
   return {
     version: 1, zone: 'brisalia', playerPosition: {zone:'brisalia',x:1,z:10},
-    inventory: emptyInventory(), equippedItem:'unarmed', structures: [],
+    inventory: emptyInventory(), adventure:normalizeAdventure(), equippedItem:'unarmed', structures: [],
     visited: ['brisalia'], discoveredPlaces: [], resourceRespawns:{},
     environment:{elapsedHours:START_HOUR}, createdAt: now, updatedAt: now
   };

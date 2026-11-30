@@ -2,6 +2,11 @@ import {buildPalaceModel,type Part} from './PalaceModel';
 import {palaceFurnishing} from './PalaceFurnishing';
 import {geometry,type Geometry} from './PalaceGeometry';
 import {expandGeometry,expandX,expandZ} from './PalaceExpansion';
+import {palaceFountainGeometry,palaceReservoirGeometry,palaceOverflowGeometry} from './PalaceFountainGeometry';
+function pack(g:Geometry){
+  return {positions:new Float32Array(g.positions),normals:new Float32Array(g.normals),
+    uvs:new Float32Array(g.uvs),indices:new Uint32Array(g.indices)};
+}
 export function compilePalace(){
   const {parts,doors,anchors}=buildPalaceModel(),{lamps}=palaceFurnishing(parts,doors);
   const batches=new Map<string,Part>();
@@ -17,11 +22,22 @@ export function compilePalace(){
       b.indices.push(base,base+1,base+2);
     }
   }
-  return {batches:[...batches.values()].map(p=>({...p,data:Object.fromEntries(Object.entries(p.data).map(([key,value])=>[key,key==='indices'?new Uint32Array(value):new Float32Array(value)])) as unknown as Geometry})),
-    plants,doors:doors.map(d=>{const o=d.opening,[x,y,z]=o.center_xyz,f=o.span_axis==='X'?expandX:expandZ,c=o.span_axis==='X'?x:z;return {...d,opening:{...o,center_xyz:[expandX(x),y,expandZ(z)],width:f(c+o.width/2)-f(c-o.width/2)}};}),
+  const fountain={parts:palaceFountainGeometry().map(p=>({...p,data:pack(p.data)})),
+    reservoir:pack(palaceReservoirGeometry()),lower:pack(palaceOverflowGeometry()),upper:pack(palaceOverflowGeometry(true))};
+  return {batches:[...batches.values()].map(p=>({...p,data:pack(p.data)})),fountain,
+    plants,doors:doors.map(({opening:o,thickness})=>{
+      const [x,y,z]=o.center_xyz,acrossX=o.span_axis==='X',span=acrossX?expandX:expandZ,depth=acrossX?expandZ:expandX;
+      const c=acrossX?x:z,wall=acrossX?z:x,left=span(c-o.width/2),right=span(c+o.width/2),mid=(left+right)/2;
+      return {thickness:depth(wall+thickness/2)-depth(wall-thickness/2),
+        opening:{...o,center_xyz:[acrossX?mid:expandX(x),y,acrossX?expandZ(z):mid],width:right-left}};
+    }),
     anchors:anchors.map(a=>({...a,bounds:[expandX(a.bounds[0]),expandX(a.bounds[1]),expandZ(a.bounds[2]),expandZ(a.bounds[3])],point:[expandX(a.point[0]),a.point[1],expandZ(a.point[2])]})),lamps:lamps.map(p=>[expandX(p[0]),p[1],expandZ(p[2])] as [number,number,number])};
 }
 // Runs only when the palace is requested; no scene work or document access here.
 const scope=globalThis as unknown as {postMessage:(v:unknown,transfer:Transferable[])=>void;onmessage:()=>void};
-scope.onmessage=()=>{try{const result=compilePalace();scope.postMessage({result},result.batches.flatMap(p=>Object.values(p.data).map(v=>(v as unknown as Float32Array).buffer)));}
+scope.onmessage=()=>{try{
+  const result=compilePalace(),f=result.fountain;
+  const geometry=[...result.batches.map(p=>p.data),...f.parts.map(p=>p.data),f.reservoir,f.lower,f.upper];
+  scope.postMessage({result},geometry.flatMap(g=>Object.values(g).map(v=>v.buffer)));
+}
   catch(error){scope.postMessage({error:String(error)},[]);}};

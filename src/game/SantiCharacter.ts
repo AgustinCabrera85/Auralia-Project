@@ -7,6 +7,7 @@ import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
 import { GLTFLoaderAnimationStartMode } from '@babylonjs/loaders/glTF/glTFFileLoader.js';
 import { TRAVERSAL, type LocomotionMode } from './traversalRules';
 import { GroundFootPlacement } from './GroundFootPlacement';
+import { SantiRiderPose } from './SantiRiderPose';
 import { SantiFlamePose } from './SantiFlamePose';
 import type { TraversalWorld } from './CharacterTraversalController';
 import type { EquipmentId } from '../domain/types';
@@ -127,6 +128,7 @@ export class SantiCharacter {
   private airKickAnimation:AnimationGroup|null=null;
   private visualOrientation:TransformNode|null=null;
   private slopeOrientation:TransformNode|null=null;
+  private riderPose?:SantiRiderPose;
   private slideGrace=0;
   private slideGrade=0;
   private slideSeconds=0;
@@ -301,7 +303,8 @@ export class SantiCharacter {
     }
     this.visualOrientation=new TransformNode('santi-spin-orientation',this.scene);
     this.slopeOrientation=new TransformNode('santi-slope-orientation',this.scene);
-    this.slopeOrientation.parent=this.parent;
+    this.riderPose=new SantiRiderPose(this.scene,this.parent,result.transformNodes);
+    this.slopeOrientation.parent=this.riderPose.pivot;
     this.visualOrientation.parent=this.slopeOrientation;
     this.contactRoot=new TransformNode('santi-foot-support',this.scene);
     this.contactRoot.parent=this.visualOrientation;root.parent=this.contactRoot;
@@ -344,6 +347,7 @@ export class SantiCharacter {
       const node=result.transformNodes.find(n=>n.name===`mixamorig:${side}Shoulder`);return node?[node]:[];
     });
     this.contactObserver=this.scene.onAfterAnimationsObservable.add(()=>{
+      if(this.riderPose?.seat){this.riderPose.apply();return;}
       this.alignClimbContact();this.alignSlideContact();
       this.alignIdleAnkle();
       this.alignSwordRunWrist();
@@ -365,6 +369,12 @@ export class SantiCharacter {
     this.slideWorld=this.slidingVisual?world:null;
     this.slideOffset=offset;
     this.slideContactDt=Math.max(0,Math.min(dt,.1));
+  }
+  setRiderSeat(seat:TransformNode|undefined,weight:number,side=-1,jumpWeight=0,footing?:Vector3,gait?:{bounce:number;lean:number}):void{
+    if(!this.riderPose)return;
+    this.riderPose.seat=seat;this.riderPose.weight=weight;this.riderPose.side=side;
+    this.riderPose.jumpWeight=jumpWeight;this.riderPose.footing=footing;
+    this.riderPose.gait=gait;
   }
   get footContact(){return this.feet?.status;}
   get renderMeshes(){return this.loaded?.meshes;}
@@ -562,8 +572,9 @@ export class SantiCharacter {
     return this.startComboStep(equipment,0);
   }
 
-  get combatState():{serial:number;remainingSeconds:number}|null{
+  get combatState():{serial:number;remainingSeconds:number;progress:number}|null{
     return this.combat?{serial:this.combat.serial,
+      progress:this.combat.elapsed/this.combat.duration,
       remainingSeconds:Math.max(0,this.combat.duration-this.combat.elapsed)}:null;
   }
 
@@ -1023,6 +1034,7 @@ export class SantiCharacter {
     if(this.loaded)this.disposeResult(this.loaded);
     this.visualOrientation?.dispose();this.visualOrientation=null;
     this.slopeOrientation?.dispose();this.slopeOrientation=null;
+    this.riderPose?.dispose();this.riderPose=undefined;
     this.loaded=null;
     this.actions.clear();this.shapeKeys.clear();
     this.morphBudgets.clear();

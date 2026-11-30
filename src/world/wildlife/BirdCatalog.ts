@@ -10,3 +10,6 @@ export const BIRDS={
   swallow:{url:'/assets/wildlife/swallow-v2.glb',height:.30,speed:8.5,altitude:10,
     count:4,performanceCount:2,fear:4.5}
 } as const;
+
+/** Stable pool slots even if only one species has loaded. */
+export const birdId=(species:BirdSpecies,index:number)=>(species==='canary'?0:BIRDS.canary.count)+index;

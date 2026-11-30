@@ -1,5 +1,5 @@
 {
-  "lagoonGreenPlacements": 2179,
+  "lagoonGreenPlacements": 1801,
   "noExtraR16Loads": 0,
   "height": {
     "min": 1.9,
@@ -11,10 +11,13 @@
     "spacing": 1.5,
     "nearStart": 30,
     "nearEnd": 46,
-    "fadeStart": 86,
-    "farEnd": 108,
+    "detailFadeStart": 72,
+    "detailEnd": 96,
+    "fadeStart": 180,
+    "farEnd": 240,
+    "prefetch": 48,
     "maxNear": 4096,
-    "maxSprites": 12288,
+    "maxSprites": 16384,
     "budgetMs": 2.5,
     "refreshDistance": 6
   },

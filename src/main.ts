@@ -32,7 +32,10 @@ let world!: WorldView;
 const music=new GameMusic();
 
 const hud = new Hud(store, {
+  horsePosition: () => world.horsePosition,
+  callHorse: () => world.callHorse(),
   interact: () => world.interact(),
+  camp: action=>world.campAction(action),
   beginBuild: type => world.beginPlacement(type),
   cancelBuild: () => world.cancelPlacement(),
   removeSelected:()=>world.removeSelected(),
@@ -56,6 +59,7 @@ try {
     onExplore: (x,z,region,chunks) => hud.onExplore(x,z,region,chunks),
     onClimate: frame => hud.setClimate(frame),
     onCameraHeading: radians => hud.setCameraHeading(radians),
+    onDogoSignal: signal=>hud.setDogoSignal(signal),
     onStartupProgress:(progress,message)=>loading.update(progress,message,'terrain'),
     onBuild: () => {
       if (store.milestone === 'sail') hud.notify('¡Tu hogar ya tiene sus primeras piezas! Buscá el muelle al sur.');

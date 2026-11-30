@@ -1,18 +1,22 @@
-import { createBridgeWoodMaterial } from './materials/BridgeWoodMaterial';
+import {buildRoadBridge,createBridgeMaterials} from './RoadBridge';
+import {bridgeAlignment} from './BridgeAlignment';
+import type {PaintedRoad} from './TerrainRoadMask';
 import { Color3, DynamicTexture, Mesh, MeshBuilder, PointLight, Scene, StandardMaterial, Texture,
-  TransformNode, Vector3, Vector4, VertexData, VertexBuffer } from '@babylonjs/core';
-import { bridgeRailBlocks, bridgeSurfaceAt, CHAMBER_RADIUS, createBridgeRoutes, MOUNTAIN_PORTALS,
-  TUNNEL_LINKS, TUNNEL_NODES, TUNNEL_RADIUS, tunnelFloorAt, type BridgeRoute } from './mountainRoutes';
+  TransformNode, Vector3, Vector4, VertexData } from '@babylonjs/core';
+import { bridgeSurfaceAt, CHAMBER_RADIUS, createBridgeRoutes, MOUNTAIN_PORTALS,
+  TUNNEL_LINKS, TUNNEL_NODES, TUNNEL_RADIUS, tunnelFloorAt, type BridgeDefinition, type BridgeRoute } from './mountainRoutes';
 import { ChainDynamics } from '../physics/ChainDynamics';
 import { HangingLanterns } from './HangingLanterns';
 import { waterSurfaceAt } from './geographicFeatures';
-import { createMountainTrails, mountainTrailSurfaceAt, type MountainTrail } from './mountainTrails';
+import { createMountainTrails, type MountainTrail } from './mountainTrails';
 
 /** One regional connection system: shared materials, streamed exteriors, and
  * a real branched interior instantiated only while the player explores it. */
 export class MountainPassSystem {
   readonly bridges:BridgeRoute[];
   readonly trails:MountainTrail[];
+  readonly structuralRoutes:BridgeRoute[]=[];
+  readonly pavedEntrances:PaintedRoad[]=[];
   readonly portals=new Map<string,TransformNode>();
   private readonly bridgeRoots:TransformNode[]=[];
   private readonly trailRoots:TransformNode[]=[];
@@ -20,7 +24,7 @@ export class MountainPassSystem {
   private lamp:PointLight|null=null;
   private readonly stone:StandardMaterial;
   private readonly deck:StandardMaterial;
-  private readonly wood:StandardMaterial;
+  private readonly bridgeMaterials:ReturnType<typeof createBridgeMaterials>;
   private readonly railing:StandardMaterial;
   private readonly glow:StandardMaterial;
   private readonly dark:StandardMaterial;
@@ -34,7 +38,7 @@ export class MountainPassSystem {
   private readonly playerCollider={id:1,kind:'capsule' as const,x:0,y:0,z:0,bx:0,by:0,bz:0,radius:.48,group:1,mask:1,friction:.4,restitution:0};
   constructor(private readonly scene:Scene,private readonly parent:TransformNode,
     private readonly heightAt:(x:number,z:number)=>number,
-    private readonly offset:{x:number;z:number}={x:0,z:0}){
+    private readonly offset:{x:number;z:number}={x:0,z:0},worldBridges:readonly BridgeDefinition[]=[]){
     this.stone=new StandardMaterial('pasos-roca',scene);
     this.stone.diffuseTexture=new Texture('/assets/terrain/biomes/textures/albedo/biome_volcanico_basalto_albedo_1k.webp',scene);
     this.stone.diffuseColor=new Color3(.72,.76,.79);this.stone.specularColor=Color3.Black();
@@ -45,7 +49,7 @@ export class MountainPassSystem {
     this.deck.bumpTexture=new Texture(cobbles+'NormalGL_1K.png',scene);this.deck.bumpTexture.level=.45;
     this.deck.diffuseColor=new Color3(.95,.91,.82);this.deck.specularColor=new Color3(.06,.06,.06);this.deck.specularPower=12;
     this.deck.backFaceCulling=false;this.deck.twoSidedLighting=true;
-    this.wood=createBridgeWoodMaterial(scene);
+    this.bridgeMaterials=createBridgeMaterials(scene);
     this.railing=new StandardMaterial('puentes-hierro-envejecido',scene);
     this.railing.diffuseColor=new Color3(.23,.30,.28);this.railing.specularColor=new Color3(.18,.20,.19);this.railing.specularPower=32;
     this.glow=new StandardMaterial('pasos-faroles',scene);
@@ -65,6 +69,7 @@ export class MountainPassSystem {
     this.bridges=createBridgeRoutes(localHeight);
     this.trails=createMountainTrails(localHeight,this.bridges,(x,z)=>waterSurfaceAt(x+offset.x,z+offset.z));
     for(const route of [...this.bridges,...this.trails])for(const p of route.points){p.x+=offset.x;p.z+=offset.z;}
+    this.bridges.push(...createBridgeRoutes(heightAt,worldBridges));
     for(const trail of this.trails){trail.bounds.minX+=offset.x;trail.bounds.maxX+=offset.x;trail.bounds.minZ+=offset.z;trail.bounds.maxZ+=offset.z;}
     for(const route of this.bridges)this.bridgeRoots.push(this.buildBridge(route));
     for(const trail of this.trails)this.trailRoots.push(this.buildTrail(trail));
@@ -84,8 +89,7 @@ export class MountainPassSystem {
     return this.portals.get(id)??this.bridgeRoots.find(root=>root.name===id);
   }
   get returnPortal(){return MOUNTAIN_PORTALS.find(p=>p.id===this.entryId)??MOUNTAIN_PORTALS[0];}
-  exteriorHeight(x:number,z:number):number{return bridgeSurfaceAt(this.bridges,x,z)?.height??
-    mountainTrailSurfaceAt(this.trails,x,z)?.height??this.heightAt(x,z);}
+  exteriorHeight(x:number,z:number):number{return bridgeSurfaceAt(this.structuralRoutes,x,z)?.height??this.heightAt(x,z);}
   nearestPortal(x:number,y:number,z:number){
     if(!this.inside)return undefined; // Removed prototype entrances have no invisible interaction.
     return MOUNTAIN_PORTALS.find(p=>{
@@ -132,15 +136,6 @@ export class MountainPassSystem {
     const m=MeshBuilder.CreateBox(name,{width:w,height:h,depth:d},this.scene);
     m.position.copyFrom(p);m.material=mat;m.parent=root;m.isPickable=false;return m;
   }
-  private tube(name:string,path:Vector3[],radius:number,mat:StandardMaterial,root:TransformNode):Mesh{
-    const m=MeshBuilder.CreateTube(name,{path,radius,tessellation:10,sideOrientation:Mesh.DOUBLESIDE},this.scene);
-    // Use metres along the tube, not one texture stretched over a 200 m gallery.
-    const uv=m.getVerticesData(VertexBuffer.UVKind);
-    if(uv){let length=0;for(let i=1;i<path.length;i++)length+=Vector3.Distance(path[i-1],path[i]);
-      for(let i=0;i<uv.length;i+=2){uv[i]*=Math.PI*radius/3;uv[i+1]*=length/6;}
-      m.setVerticesData(VertexBuffer.UVKind,uv);}
-    m.material=mat;m.parent=root;m.isPickable=false;return m;
-  }
   private merge(root:TransformNode):void{
     const groups=new Map<StandardMaterial,Mesh[]>();
     for(const mesh of root.getChildMeshes(false))if(mesh instanceof Mesh){
@@ -157,71 +152,36 @@ export class MountainPassSystem {
     for(const [index,c] of trail.crossings.entries()){
       const points=trail.points.slice(c.start,c.end+1);
       const bridge=this.buildBridge({id:`cruce-${trail.id}-${index}`,name:trail.name,width:trail.width,
-        points,spanStart:0,spanEnd:Infinity});bridge.parent=root;
+        points,spanStart:0,spanEnd:points.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-points[i].x,p.z-points[i].z),0)});bridge.parent=root;
     }
     return root;
   }
   private buildBridge(route:BridgeRoute):TransformNode{
-    const root=this.root(route.id),positions:number[]=[],indices:number[]=[],uvs:number[]=[],normals:number[]=[];
-    const edges=route.points.map((_,i)=>{
-      const a=route.points[Math.max(0,i-1)],b=route.points[Math.min(i+1,route.points.length-1)];
-      const length=Math.hypot(b.x-a.x,b.z-a.z);
-      return {nx:-(b.z-a.z)/length,nz:(b.x-a.x)/length};
-    });
-    let along=0;
-    for(let i=0;i<route.points.length;i++){
-      const p=route.points[i],prev=route.points[Math.max(0,i-1)],{nx,nz}=edges[i];
-      if(i)along+=Math.hypot(p.x-prev.x,p.z-prev.z);
-      for(const side of [-1,1]){const x=p.x+nx*route.width/2*side,z=p.z+nz*route.width/2*side;
-        positions.push(x,p.y,z);uvs.push(along/2,(side+1)*route.width/8);}
-      if(i){const a=(i-1)*2;indices.push(a,a+2,a+1,a+1,a+2,a+3);}
-      if(i%8===0){
-        const ground=this.heightAt(p.x,p.z),height=p.y-ground;
-        if(height>2){this.box('pilar-viaducto',4.2,height-1.5,4.2,new Vector3(p.x,ground+(height-1.5)/2,p.z),this.stone,root);
-          this.box('zapata-viaducto',7,2,7,new Vector3(p.x,ground+.4,p.z),this.stone,root);}
-        if(bridgeRailBlocks(route,p.x,p.z))for(const side of [-1,1]){
-          const x=p.x+nx*side*(route.width/2-.2),z=p.z+nz*side*(route.width/2-.2);
-          this.box('pilastra-baranda',.62,1.65,.62,new Vector3(x,p.y+.825,z),this.deck,root);
-          this.box('basa-pilastra',.84,.22,.84,new Vector3(x,p.y+.11,z),this.deck,root);
-          this.box('coronacion-pilastra',.82,.20,.82,new Vector3(x,p.y+1.75,z),this.deck,root);
-        }
-      }
-      if(i%2===0&&i%8!==0&&bridgeRailBlocks(route,p.x,p.z))for(const side of [-1,1])
-        this.box('barrote-hierro',.095,1.83,.095,new Vector3(p.x+nx*side*(route.width/2-.2),p.y+.855,p.z+nz*side*(route.width/2-.2)),this.railing,root);
+    const root=this.root(route.id),line=bridgeAlignment(route);
+    for(const [i,p] of route.points.entries()){
+      const d=line.stations[i],remaining=Math.min(d,line.length-d);
+      if(p.edgeRise||remaining>=20)continue;
+      const {dx,dz}=line.tangents[i],half=route.width/2,ground=this.heightAt(p.x,p.z);
+      const weight=Math.max(0,1-remaining/line.apron);
+      const crossfall=(side:number)=>{
+        const across=(t:number)=>this.heightAt(p.x-dz*side*half*t,p.z+dx*side*half*t);
+        // The uphill shoulder can intersect a level plank while the centre
+        // is already clear. Check both halves of the walking surface.
+        return Math.max((across(1)-ground)*weight,across(1)+.04-p.y,2*(across(.5)+.04-p.y));
+      };
+      p.edgeRise=[crossfall(-1),crossfall(1)];
     }
-    const mesh=new Mesh('tablero-'+route.id,this.scene),data=new VertexData();
-    VertexData.ComputeNormals(positions,indices,normals);Object.assign(data,{positions,indices,normals,uvs});data.applyToMesh(mesh);
-    mesh.material=this.wood;mesh.parent=root;mesh.isPickable=false;
-    mesh.receiveShadows=true;
-    for(const side of [-1,1]){
-      const edge=(i:number,inset=0)=>{const p=route.points[i],{nx,nz}=edges[i];
-        return new Vector3(p.x+nx*side*(route.width/2-inset),p.y,p.z+nz*side*(route.width/2-inset));};
-      let section:Vector3[]=[];
-      const flush=()=>{if(section.length>1){this.tube('pasamanos-hierro',section,.095,this.railing,root);
-        this.tube('baranda-inferior',section.map(p=>p.add(new Vector3(0,-.85,0))),.065,this.railing,root);}section=[];};
-      for(const [i,p] of route.points.entries()){
-        if(!bridgeRailBlocks(route,p.x,p.z)){flush();continue;}
-        section.push(edge(i,.2).add(new Vector3(0,1.75,0)));
-      }flush();
-      this.tube('viga-longitudinal',route.points.map((_,i)=>edge(i,.6).add(new Vector3(0,-.55,0))),.42,this.stone,root);
-      for(let i=1;i<route.points.length;i++){
-        const a=edge(i-1),b=edge(i),length=Vector3.Distance(a,b);
-        const fascia=this.box('canto-tablero',length+.08,1.05,.55,
-          new Vector3((a.x+b.x)/2,(a.y+b.y)/2-.53,(a.z+b.z)/2),this.deck,root);
-        fascia.rotation.z=Math.atan2(b.y-a.y,Math.hypot(b.x-a.x,b.z-a.z));
-        fascia.rotation.y=-Math.atan2(b.z-a.z,b.x-a.x);
-        const coping=this.box('cornisa-puente',length+.08,.18,.72,fascia.position.add(new Vector3(0,.5,0)),this.deck,root);
-        coping.rotation.copyFrom(fascia.rotation);
-      }
+    buildRoadBridge(root,route,this.heightAt,this.bridgeMaterials,this.railing,
+      route.id==='viaducto-canon'||route.id==='puente-cordillera');
+    this.structuralRoutes.push(route);
+    // A square sill stops the paving at the boards. The short outer landing
+    // joins either a painted trail or the earth of an unpaved approach.
+    for(const sign of [1,-1]){
+      const toe=sign===1?0:line.length;
+      const points=[line.sample(toe-sign*3),line.sample(toe)];
+      this.pavedEntrances.push({width:route.width,points,squareEnd:true});
     }
-    for(let i=8;i<route.points.length;i+=8){
-      const a=route.points[i-8],b=route.points[i];
-      if(Math.min(a.y-this.heightAt(a.x,a.z),b.y-this.heightAt(b.x,b.z))<7)continue;
-      const path=Array.from({length:13},(_,k)=>{const t=k/12;
-        return new Vector3(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t-8+Math.sin(t*Math.PI)*6.8,a.z+(b.z-a.z)*t);});
-      this.tube('arco-portante',path,1.05,this.stone,root);
-    }
-    this.merge(root);return root;
+    return root;
   }
   private buildInterior():void{
     const root=this.root('galerias-ferragris');this.interior=root;
@@ -304,7 +264,7 @@ export class MountainPassSystem {
     this.disposeInterior();
     for(const group of this.hanging)group.dispose();this.hanging.length=0;this.secondaryDynamics.dispose();
     for(const root of [...this.bridgeRoots,...this.trailRoots,...this.portals.values()])root.dispose(false,false);
-    this.wood.dispose(false,true);
+    for(const mat of Object.values(this.bridgeMaterials))mat.dispose(false,true);
     for(const mat of [this.stone,this.deck,this.railing,this.glow,this.dark,this.crystal,this.signs])mat.dispose(false,true);
   }
 }

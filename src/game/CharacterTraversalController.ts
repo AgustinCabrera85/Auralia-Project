@@ -6,15 +6,17 @@ export type TraversalWall={
   pointX:number;pointY:number;pointZ:number;distance:number;
   normalX:number;normalY:number;normalZ:number;rockId:string;climbable:boolean;
   terrain?:boolean;
+  rockTopY?:number;
 };
 export type TraversalSolid={
   height:number;normalX:number;normalZ:number;rockId:string;centerX:number;centerZ:number;
 };
 export type TraversalWorld={
+  navigationReady?:(x:number,z:number)=>boolean;
   stepHeightAt?:(x:number,z:number)=>number;
   ground:(x:number,z:number,originY:number,maxDistance:number,footRadius:number)=>GroundHit|null;
   solidTop:(x:number,z:number,originY:number,maxDistance:number,rockId?:string)=>TraversalSolid|null;
-  wall:(x:number,y:number,z:number,dirX:number,dirZ:number,maxDistance:number)=>TraversalWall|null;
+  wall:(x:number,y:number,z:number,dirX:number,dirZ:number,maxDistance:number,walkableTerrainNormalY?:number)=>TraversalWall|null;
   headroom:(x:number,y:number,z:number,height:number,ignoreRockId?:string)=>boolean;
   sameSupport?:(a:string,b:string)=>boolean;
   canMove:(nextX:number,nextZ:number,fromX:number,fromZ:number,feetY:number)=>boolean;
@@ -27,7 +29,7 @@ export type TraversalInput={
   airKickPressed?:boolean;
   swimVertical?:number;
 };
-export type ActionMotionKind='sweep'|'roll'|'landingRoll'|'landingHold'|'attackHold';
+export type ActionMotionKind='sweep'|'roll'|'landingRoll'|'landingHold'|'attackHold'|'knockback';
 
 /** A small kinematic capsule controller. All positions are feet in local-zone meters. */
 export class CharacterTraversalController {
@@ -118,6 +120,18 @@ export class CharacterTraversalController {
   get actionMotionActive():boolean{return this.actionMotion!==null;}
   get rollCarryActive():boolean{return Math.hypot(this.rollCarryX,this.rollCarryZ)>.05;}
   get groundGrade():number{return this.grade;}
+  knockBack(directionX:number, directionZ:number):void {
+    const speed = 12;
+    if (this.mode === 'grounded') {
+      this.beginActionMotion('knockback', directionX, directionZ, speed, .5);
+    } else if (this.mode === 'swimming') {
+      this.swimVelocityX = directionX * speed;
+      this.swimVelocityZ = directionZ * speed;
+    } else if (this.mode === 'airborne') {
+      this.airVelocityX = directionX * speed;
+      this.airVelocityZ = directionZ * speed;
+    }
+  }
   get slopeSlideDirection():{x:number;z:number;grade:number}|null{return this.slideHeading;}
   get climbMotion():{vertical:number;side:number}{return this.climbTravel;}
   get climbContact():TraversalWall|null{return this.mode==='hanging'?this.ledge?.wall??null:this.mode==='climbing'?this.lastClimbWall:null;}

@@ -5,10 +5,13 @@ import { createTerrainMaterial as createLegacyMaterial } from './TerrainMaterial
 import type { TerrainMaterialConfig } from './TerrainMaterial';
 import { LANDSCAPE_REGIONS } from '../landscapeRegions';
 import { CASCADE_LAGOON } from '../lagoonData';
+import { CRISOL_BANK_GLSL } from '../CrisolCaldera';
+import { CRISOL_LEDGE_GLSL } from '../geography/MountainTerraces';
 import { OCASO_DESERT_GLSL } from '../geography/OcasoDesert';
 import { bindCharacterShadow, CHARACTER_SHADOW_GLSL, CHARACTER_SHADOW_UNIFORMS } from './CharacterShadowSampling';
 import { MOUNTAIN_APPEARANCE_GLSL } from './MountainAppearance';
 import { TerrainRoadPaint, ROAD_GLSL, ROAD_UNIFORMS, ROAD_SAMPLERS } from './TerrainRoadPaint';
+import { bindRiverBasins, RIVER_DISTANCE_GLSL, RIVER_TERRAIN_VERTEX, RIVER_TERRAIN_FRAGMENT } from '../water/DistantRiver';
 
 const SHADER='auraliaBiomeTerrain';
 const regionsGLSL=Object.entries(LANDSCAPE_REGIONS).map(([name,r])=>
@@ -19,18 +22,21 @@ precision highp float;
 attribute vec3 position;
 attribute vec3 normal;
 attribute vec4 color;
-attribute vec2 uv;
+attribute vec3 uv;
 uniform mat4 world;
 uniform mat4 worldViewProjection;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vWeights;
-varying vec2 vExtras;
+varying vec3 vExtras;
+${RIVER_DISTANCE_GLSL}
+${RIVER_TERRAIN_VERTEX}
 void main(){
-  vWorldPos=(world*vec4(position,1.0)).xyz;
+  vec3 p=riverTerrainPosition(position,world);
+  vWorldPos=(world*vec4(p,1.0)).xyz;
   vNormal=normalize(mat3(world)*normal);
   vWeights=color;vExtras=uv;
-  gl_Position=worldViewProjection*vec4(position,1.0);
+  gl_Position=worldViewProjection*vec4(p,1.0);
 }`;
 
 Effect.ShadersStore[`${SHADER}FragmentShader`]=`
@@ -39,7 +45,7 @@ precision highp sampler2DArray;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vWeights;
-varying vec2 vExtras;
+varying vec3 vExtras;
 uniform sampler2DArray biomeAlbedos;
 uniform sampler2DArray biomeNormals;
 uniform sampler2D bedCaustics;
@@ -53,9 +59,13 @@ uniform float fogDensity;
 uniform float macroStrength;
 uniform float waterTime;
 uniform float legacyGeography;
+${RIVER_DISTANCE_GLSL}
+${RIVER_TERRAIN_FRAGMENT}
 ${ROAD_GLSL}
 ${CHARACTER_SHADOW_GLSL}
 ${OCASO_DESERT_GLSL}
+${CRISOL_BANK_GLSL}
+${CRISOL_LEDGE_GLSL}
 vec3 geometricNormal,dpdx,dpdy;
 float bumpFade,stoneTextureDetail;
 struct Surface {vec3 color;vec3 normal;float roughness;};
@@ -123,6 +133,12 @@ void main(){
   geometricNormal=normalize(vNormal);
   if(!gl_FrontFacing)geometricNormal=-geometricNormal;
   dpdx=dFdx(vWorldPos);dpdy=dFdy(vWorldPos);
+  // On escarpments a vertex at the crest can have a meadow normal even
+  // though the fragment is on the wall. Use its real plane for projection.
+  vec3 face=cross(dpdx,dpdy);
+  face*=inversesqrt(max(dot(face,face),1.e-16));
+  if(dot(face,geometricNormal)<0.)face=-face;
+  geometricNormal=normalize(mix(geometricNormal,face,1.-smoothstep(.28,.65,abs(face.y))));
   float distanceToCamera=length(vWorldPos-cameraPosition);
   bumpFade=1.0-smoothstep(70.0,240.0,distanceToCamera);
   // Keep filtered grain on distant slopes; stochastic cells break the motif
@@ -135,9 +151,12 @@ void main(){
     desert=ocasoDesertMask(p);
   }
   wetland=max(wetland,lake);
-  vec4 weights=max(vWeights,vec4(0.0));vec2 extra=max(vExtras,vec2(0.0));
+  float summitBank=(1.-legacyGeography)*crisolBank(vWorldPos);
+  volcanic=max(volcanic,summitBank);
+  vec4 weights=max(vWeights,vec4(0.0));vec2 extra=max(vExtras.xy,vec2(0.0));
   float total=max(dot(weights,vec4(1.0))+extra.x+extra.y,.00001);
   weights/=total;extra/=total;
+  if(legacyGeography<.5)shadeCrisolLedge(vWorldPos,vExtras.z,geometricNormal,weights);
   // Resolve material from the actual interpolated surface as well as vertex
   // paint. Vertical faces cannot carry stretched meadow/sand/snow projections.
   float cliff=1.0-smoothstep(.40,.78,geometricNormal.y);
@@ -198,7 +217,7 @@ void main(){
     roughness=mix(roughness,.92,road.a);
   }
   vec3 N=normalize(normal),L=normalize(sunDirection),V=normalize(cameraPosition-vWorldPos);
-  float ambient=clamp(.65+.25*N.y,.36,1.0);
+  float ambient=clamp(.65+.25*N.y,.36,1.0)*characterAmbientVisibility(vWorldPos,geometricNormal);
   float sunVisibility=characterSunVisibility(vWorldPos);
   vec3 lit=albedo*(vec3(.46,.51,.54)*ambient+sunColor*max(dot(N,L),0.0)*sunVisibility);
   vec3 H=normalize(V+L);
@@ -219,23 +238,27 @@ void main(){
     underwater+=vec3(.16,.30,.27)*caustic*exp(-waterDepth*.055)*max(N.y,0.0)*clamp(length(sunColor),0.0,1.0);
     lit=mix(lit,underwater,wetBed);
   }
+  lit=crisolBankLight(lit,summitBank,vWorldPos);
+  lit=distantRiverColor(lit,vWorldPos,geometricNormal,cameraPosition,fogColor,waterTime);
   float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
   gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),1.0);
 }`;
 
-export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,useLegacyGeography=true):
+export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,useLegacyGeography=true,distantRivers=false):
   {material:ShaderMaterial;dispose:()=>void}{
   // WebGL1 and non-browser tests retain the established 8-sampler material.
   const legacy=typeof location!=='undefined'&&new URLSearchParams(location.search).get('terrainMaterials')==='legacy';
   const engine=scene.getEngine();
   if(!(engine instanceof Engine)||engine.webGLVersion<2||typeof createImageBitmap==='undefined'||legacy)
-    return createLegacyMaterial(scene,config);
+    return createLegacyMaterial(scene,config,distantRivers);
   const textures=createBiomeTextureArrays(scene);
   const material=new ShaderMaterial('auralia-biome-terrain',scene,{vertex:SHADER,fragment:SHADER},{
-    attributes:['position','normal','color','uv'],
-    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS],
+    attributes:['position','normal','color','uv',...(distantRivers?['riverDepth']:[])],
+    defines:distantRivers?['#define DISTANT_RIVERS']:[],
+    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography','riverBasins',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS],
     samplers:['biomeAlbedos','biomeNormals','bedCaustics','characterShadowMap',...ROAD_SAMPLERS]});
   const roads=new TerrainRoadPaint(scene,material);
+  if(distantRivers)bindRiverBasins(material);
   material.backFaceCulling=false;
   material.setTexture('biomeAlbedos',textures.albedo);material.setTexture('biomeNormals',textures.normal);
   // Babylon shares the existing water mask's internal GPU texture by URL.

@@ -1,33 +1,34 @@
 {
-  "lodChecks": 78,
-  "maxLodHeightError": 1.865174681370263e-14,
+  "lodChecks": 81,
+  "maxLodHeightError": 2.2888183792701966e-7,
   "sections": [
     {
       "point": {
-        "x": -1501,
-        "z": 1584
+        "x": -1922.658040806355,
+        "z": 2239.1741926188874,
+        "y": 1.599794213836478
       },
       "center": {
-        "x": -1513.6078890232814,
-        "z": 1590.4654496613318
+        "x": -1922.658040806355,
+        "z": 2239.1741926188874
       },
-      "level": 2.192091,
-      "depth": 5.747788414312394,
+      "level": 1.5998243109917512,
+      "depth": 5.759998978831163,
       "lod": [
         {
           "lod": "near",
-          "vertices": 169,
-          "triangles": 288
+          "vertices": 625,
+          "triangles": 1152
         },
         {
           "lod": "mid",
-          "vertices": 533,
-          "triangles": 968
+          "vertices": 2111,
+          "triangles": 4028
         },
         {
           "lod": "far",
-          "vertices": 1428,
-          "triangles": 2662
+          "vertices": 4397,
+          "triangles": 8408
         }
       ]
     },
@@ -45,18 +46,18 @@
       "lod": [
         {
           "lod": "near",
-          "vertices": 169,
-          "triangles": 288
+          "vertices": 625,
+          "triangles": 1152
         },
         {
           "lod": "mid",
-          "vertices": 475,
-          "triangles": 852
+          "vertices": 1639,
+          "triangles": 3084
         },
         {
           "lod": "far",
-          "vertices": 1243,
-          "triangles": 2292
+          "vertices": 4247,
+          "triangles": 8108
         }
       ]
     },
@@ -70,22 +71,22 @@
         "z": 1821.490231375814
       },
       "level": 1,
-      "depth": 5.76,
+      "depth": 5.759999999999998,
       "lod": [
         {
           "lod": "near",
-          "vertices": 169,
-          "triangles": 288
+          "vertices": 625,
+          "triangles": 1152
         },
         {
           "lod": "mid",
-          "vertices": 475,
-          "triangles": 852
+          "vertices": 1639,
+          "triangles": 3084
         },
         {
           "lod": "far",
-          "vertices": 1208,
-          "triangles": 2222
+          "vertices": 4038,
+          "triangles": 7690
         }
       ]
     }
@@ -103,8 +104,8 @@
     }
   ],
   "water": {
-    "vertices": 502,
-    "triangles": 182,
+    "vertices": 445,
+    "triangles": 722,
     "clear": true,
     "verticalCurtains": false
   },
@@ -112,8 +113,8 @@
     "residentTiles": 6,
     "maxResidentTiles": 9,
     "heightBytes": 4915200,
-    "lastLoadMs": 9.202000000000226,
-    "totalLoaded": 24,
+    "lastLoadMs": 8.881199999999808,
+    "totalLoaded": 50,
     "sourceSpacing": 4.381846635367762,
     "detailAmplitudeBound": 1.25,
     "worldId": "worldstudio-playable-v1",
@@ -121,7 +122,7 @@
     "nacarBathymetry": {
       "bytes": 373500,
       "gridSpacing": 8,
-      "buildMs": 74.98779999999988,
+      "buildMs": 52.50480000000016,
       "targetMaximumDepth": 80
     },
     "waterLevels": [

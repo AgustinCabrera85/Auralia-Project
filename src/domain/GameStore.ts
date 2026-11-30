@@ -9,6 +9,7 @@ import { BRISALIA_SWORD_NAME, brisaliaSwordLevel } from './brisaliaSword';
 import { normalizeAbilityProgress, isAbilityId } from './abilities/progress';
 import { abilityDefinition } from './abilities/catalog';
 import type { AbilityId } from './abilities/types';
+import { levelProgress, normalizeAdventure } from './adventure';
 
 export type Milestone = 'collect' | 'craft' | 'build' | 'sail' | 'light' | 'complete';
 export type StoreListener = (state: Readonly<SaveGameV1>) => void;
@@ -22,11 +23,79 @@ export class GameStore {
 
   constructor(private readonly repository: SaveRepository) {
     this.data = repository.load();
+    this.data.adventure = normalizeAdventure(this.data.adventure);
     this.data.abilities=normalizeAbilityProgress(this.data.abilities,this.data);
     this.nextId = this.data.structures.length;
   }
 
   get state(): Readonly<SaveGameV1> { return this.data; }
+  get adventure() { return this.data.adventure!; }
+
+  advanceAdventure(seconds: number): void {
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    const stats = this.adventure, before = stats.played;
+    stats.played += seconds;
+    const periods = (interval: number) => Math.floor(stats.played / interval) - Math.floor(before / interval);
+    if (!periods(30)) return;
+    stats.food = Math.max(0, stats.food - periods(60));
+    stats.rest = Math.max(0, stats.rest - periods(90));
+    this.commit();
+  }
+
+  defeatGuard(id: string, xp: number): string {
+    const stats = this.adventure;
+    if ((stats.defeatedUntil[id] ?? 0) > stats.played) return '';
+    const before = levelProgress(stats.xp);
+    stats.defeatedUntil[id] = stats.played + 120;
+    stats.xp = Math.min(10000000, stats.xp + xp);
+    const after = levelProgress(stats.xp);
+    stats.health += after.maxHealth - before.maxHealth;
+    this.commit();
+    return after.level > before.level ? `+${xp} EXP · ¡Santi alcanzó el nivel ${after.level}!` : `+${xp} EXP`;
+  }
+
+  /** Restore health and record the safe location in the same save on defeat. */
+  takeDamage(amount: number, safe: {x:number;z:number}): boolean {
+    const stats = this.adventure;
+    const fatigue = (stats.food < 20 ? 2 : 0) + (stats.rest < 20 ? 2 : 0);
+    stats.health = Math.max(0, stats.health - amount - fatigue);
+    const defeated = stats.health === 0;
+    if (defeated) {
+      stats.health = levelProgress(stats.xp).maxHealth;
+      stats.food = Math.max(35, stats.food);
+      stats.rest = Math.max(50, stats.rest);
+      this.data.zone = 'brisalia';
+      this.data.playerPosition = {zone:'brisalia', x:safe.x, z:safe.z};
+    }
+    this.commit();
+    return defeated;
+  }
+
+  eat(): string {
+    const s = this.adventure, max = levelProgress(s.xp).maxHealth;
+    if (!s.rations) return 'Te faltan raciones. Podés reponerlas en Brisalia.';
+    if (s.food === 100 && s.health === max) return 'Santi ya está satisfecho y tiene toda su vida.';
+    s.rations--; s.food = Math.min(100, s.food + 35); s.health = Math.min(max, s.health + 15);
+    this.commit();
+    return 'Santi comió una ración.';
+  }
+
+  replenishRations(): string {
+    if (this.adventure.rations >= 4) return 'Ya llevás provisiones suficientes.';
+    this.adventure.rations = 4;
+    this.commit();
+    return 'Guardaste cuatro raciones para el camino.';
+  }
+
+  restAtCamp(elapsedHours:number): string {
+    const s = this.adventure, max = levelProgress(s.xp).maxHealth;
+    if (s.food < 10) return 'Comé algo antes de descansar.';
+    if (s.rest === 100 && s.health === max) return 'Santi ya está descansado.';
+    s.food -= 10; s.health = Math.min(max, s.health + 45); s.rest = 100;
+    this.data.environment={elapsedHours:elapsedHours+6};
+    this.commit();
+    return 'Santi descansó y recuperó hasta 45 de vida.';
+  }
   get swordLevel(){return brisaliaSwordLevel(this.data);}
   /** Only the sacred chamber unlocks fire; old harvested fragments do not. */
   get hasFirePower():boolean{return this.data.abilities?.unlocked.includes('igneo_fire')??false;}
@@ -190,10 +259,20 @@ export class GameStore {
     return this.removeStructure(this.lastPlacedId);
   }
 
-  setPlayerPosition(zone:ZoneId,x:number,z:number,realm?:string):void {
+  parkHorse(horse:NonNullable<SaveGameV1['horsePosition']>):void {
+    if(!Number.isFinite(horse.x)||!Number.isFinite(horse.z)||!Number.isFinite(horse.yaw)||
+      Math.abs(horse.x)>10000||Math.abs(horse.z)>10000)return;
+    this.data.horsePosition={...horse};
+    this.commit();
+  }
+
+  setPlayerPosition(zone:ZoneId,x:number,z:number,realm?:string,horse?:SaveGameV1['horsePosition']):void {
     if(this.data.zone!==zone||!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>10000||Math.abs(z)>10000)return;
     const old=this.data.playerPosition;
-    if(old?.zone===zone && old.realm===realm && Math.hypot(old.x-x,old.z-z)<1.5)return;
+    const parked=this.data.horsePosition;
+    const horseMoved=horse&&(!parked||Math.hypot(parked.x-horse.x,parked.z-horse.z)>.25||Math.abs(parked.yaw-horse.yaw)>.02);
+    if(old?.zone===zone && old.realm===realm && Math.hypot(old.x-x,old.z-z)<1.5&&!horseMoved)return;
+    if(horseMoved)this.data.horsePosition={...horse};
     this.data.playerPosition={zone,x,z,...(realm?{realm}:{})};
     this.commit();
   }
@@ -237,6 +316,7 @@ export class GameStore {
   reset(): void {
     this.repository.clear();
     this.data = this.repository.load();
+    this.data.adventure = normalizeAdventure(this.data.adventure);
     this.nextId = 0;
     this.lastPlacedId=null;
     this.commit();

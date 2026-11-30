@@ -67,7 +67,28 @@ try{
  if(engine._gl.getError())throw Error('WebGL error');
  if(dogo.status.failure)throw Error(dogo.status.failure);
  const footError=Math.max(0,...dogo.status.footContact.feet.map(f=>Math.abs(f.error)));
- if(greeting&&dogo.status.playPose.contacts.some(c=>c.error>.12))throw Error('Greeting paw contact mismatch: '+JSON.stringify(dogo.status.playPose));
+ if(greeting){
+   const joint=(name,side)=>{const n=scene.getTransformNodeByName(name+'.'+side);n.computeWorldMatrix(true);return n.absolutePosition.clone();};
+   // A solver can hit both targets exactly while crossing the forelegs.
+   // Exercise the lift and release on both axes of the world.
+   for(const heading of [0,Math.PI/2,Math.PI]){
+     Object.assign(dogo.follow,{heading,position:{x:-.95*Math.sin(heading),y:0,z:-.95*Math.cos(heading)}});
+     for(let i=0;i<=64;i++){
+       dogo.play.elapsed=i/64*4.2;frame();
+       const across=joint('front_thigh','L').subtract(joint('front_thigh','R')).normalize();
+       for(const name of ['front_shin','front_foot','front_toe'])
+         if(Vector3.Dot(joint(name,'L').subtract(joint(name,'R')),across)<.06)throw Error('Crossed greeting joint: '+name);
+       if(dogo.status.playPose.weight<.98)continue;
+       if(dogo.status.playPose.contacts.some(c=>c.error>(c.name.startsWith('front')?.035:.12)))throw Error('Greeting paw misses support');
+       for(const side of ['L','R']){
+         const elbow=joint('front_shin',side),wrist=joint('front_foot',side),toe=joint('front_toe',side);
+         if(wrist.y-toe.y<.035||Vector3.Dot(wrist.subtract(elbow).normalize(),toe.subtract(wrist).normalize())<.25)
+           throw Error('Folded carpus during greeting: '+side);
+       }
+     }
+   }
+   dogo.play.elapsed=2;for(let i=0;i<36;i++)frame();
+ }
  if(chasing&&dogo.play.mode!=='chaseTail')throw Error('Tail chase did not start');
  if(!wet&&footError>.08)throw Error('Foot contact error '+footError);
  if(wet&&dogo.status.footContact.enabled)throw Error('Swimming still constrained by ground');

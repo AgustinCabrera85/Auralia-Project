@@ -49,6 +49,30 @@ for(const spline of splines){
   segments.push({ai,bi,width:spline.width/2});
  }routes.push({id:spline.id,indices:route});
 }
+// Long survey legs can span an entire cliff bench. Constrain the waterline
+// between stations as well: at every cross-section both shoulders of the
+// channel must stand above the water. Take the envelope before propagating
+// junction levels so a correction cannot create an uphill reach.
+const caps=nodes.map(p=>p.level);
+for(const {ai,bi,width} of segments){
+ const a=nodes[ai],b=nodes[bi],dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz);
+ if(length<1||Math.max(a.level,b.level)<sea+12)continue;
+ const steps=Math.ceil(length/4),nx=-dz/length,nz=dx/length;
+ // On a chute a single terrain triangle spans several vertical metres.
+ const freeboard=1.25+2*Math.abs(a.level-b.level)/length;
+ let excess=0;
+ for(let j=0;j<=steps;j++){
+  const t=j/steps,x=a.x+dx*t,z=a.z+dz*t,level=a.level+(b.level-a.level)*t;
+  if(level<sea+8)continue;
+  for(const side of [-1,1])for(const setback of [8,12,16,20]){
+   const offset=side*(width+setback);
+   excess=Math.max(excess,level-height(x+nx*offset,z+nz*offset)+freeboard);
+  }
+ }
+ caps[ai]=Math.min(caps[ai],a.level-excess);
+ caps[bi]=Math.min(caps[bi],b.level-excess);
+}
+for(let i=0;i<nodes.length;i++)nodes[i].level=Math.max(sea,caps[i]);
 function distance(p,a,b){const dx=b.x-a.x,dz=b.z-a.z,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1)));return Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz);}
 // Join intersecting wet corridors. Endpoint envelopes create a shared datum
 // over the junction, before their strips would overlap. No XZ axes are moved.

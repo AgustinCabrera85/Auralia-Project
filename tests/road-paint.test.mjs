@@ -17,4 +17,11 @@ assert.ok(m.data.every((v,i)=>Math.abs(v-translated.data[i])<=1),'Road masks mus
 const capped=rasterizeRoads([{width:8,points:[{x:0,z:0},{x:9000,z:8000}]}],tint,256);
 assert.ok(capped.width<=256&&capped.height<=256,'Mask texture allocation must stay bounded');
 assert.equal(rasterizeRoads([],tint).data[3],0,'An empty route set must remain unpainted');
+const sill=rasterizeRoads([{width:6,squareEnd:true,points:[{x:0,z:0},{x:9.5,z:0},{x:10,z:0}]}],tint);
+for(let x=0;x<sill.width;x++){
+  const station=sill.minX+(x+.5)*sill.spanX/sill.width,z=Math.floor(-sill.minZ/sill.spanZ*sill.height);
+  const alpha=sill.data[(z*sill.width+x)*4+3];
+  if(station>10)assert.equal(alpha,0,'the penultimate road segment cannot paint the cliff beyond the sill');
+  if(station>8&&station<10)assert.equal(alpha,255,'the stone road is continuous up to the boards');
+}
 console.log('Road paint: connected intersections, soft shoulders, deterministic world coordinates and bounded cache passed');

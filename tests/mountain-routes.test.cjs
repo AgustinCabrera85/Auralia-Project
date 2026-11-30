@@ -4,6 +4,9 @@ const {ASSET_CATALOG}=require('../.test-build/world/assetCatalog.js');
 const {sampleMainlandHeight}=require('../.test-build/world/terrainData.js');
 const {nearTerrainHeightAt}=require('../.test-build/world/terrainLod.js');
 const routes=require('../.test-build/world/mountainRoutes.js');
+const {bridgeAlignment}=require('../.test-build/world/BridgeAlignment.js');
+const {buildRoadBridge}=require('../.test-build/world/RoadBridge.js');
+const {NullEngine,Scene,TransformNode,StandardMaterial,Vector3,Ray}=require('@babylonjs/core');
 assert.equal(REGIONS.length,12);assert.equal(new Set(REGIONS.map(r=>r.id)).size,12);
 for(const r of REGIONS){
   assert.equal(regionAt(...r.center).id,r.id,'region label stays inside its territory');
@@ -61,6 +64,10 @@ for(const trail of trails)for(let i=1;i<trail.points.length;i++){
     assert.ok(routes.mountainRouteExcludes(x,z),`${trail.id}: vegetation and rocks leave the path clear`);
   }
 }
+for(const trail of trails)for(const {start,end} of trail.crossings){
+  const bank=Math.min(trail.points[start].y,trail.points[end].y);
+  assert.ok(trail.points.slice(start,end+1).every(p=>p.y>=bank-.001),'a trail bridge must not descend into the riverbed');
+}
 for(const bridge of bridges){
   const first=bridge.points[0],last=bridge.points.at(-1);
   const routeLength=Math.hypot(last.x-first.x,last.z-first.z);
@@ -71,6 +78,8 @@ for(const bridge of bridges){
   for(let i=1;i<bridge.points.length;i++){
     const a=bridge.points[i-1],b=bridge.points[i],length=Math.hypot(b.x-a.x,b.z-a.z);
     assert.ok(Math.abs(b.y-a.y)/length<=.481,'walkable ramp grade');
+    if(i<bridge.points.length/2)assert.ok(b.y>=a.y-1e-6,'entry rises toward the main span');
+    if(i>bridge.points.length/2)assert.ok(a.y>=b.y-1e-6,'opposite entry rises toward the main span');
     for(let t=0;t<=1;t+=.125){
       const x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
       const hit=routes.bridgeSurfaceAt(bridges,x,z);assert.ok(hit);
@@ -87,5 +96,43 @@ for(const bridge of bridges){
   assert.equal(routes.bridgeRailBlocks(bridge,(first.x+last.x)/2-dz*bridge.width,
     (first.z+last.z)/2+dx*bridge.width),true,'lateral rail');
 }
-console.log('✓ Twelve region briefs, valid assets, connected galleries, continuous floors, bounded ramps and terrain support');
+// Probe the actual masonry triangles from the valley side. Sampling the walk
+// surface alone cannot catch a paper-thin approach or an offset newel.
+const engine=new NullEngine(),scene=new Scene(engine);
+const materials=Object.fromEntries(['stone','oak','iron'].map(key=>[key,new StandardMaterial(key,scene)]));
+const bent={id:'curva',width:5,points:[[0,0],[3,0],[7,1],[12,4],[17,4],[21,1],[24,0]].map(([x,z])=>({x,z,y:4}))};
+for(const r of [...bridges,bent]){
+  const root=new TransformNode(r.id,scene),line=bridgeAlignment(r);
+  const ground=r===bent?()=>0:height;
+  buildRoadBridge(root,r,ground,materials,materials.iron);
+  const stone=root.getChildMeshes().find(m=>m.material===materials.stone);
+  const wood=root.getChildMeshes().find(m=>m.material===materials.oak);
+  stone.computeWorldMatrix(true);wood.computeWorldMatrix(true);
+  for(const sign of [1,-1]){
+    const toe=sign===1?0:line.length,inner=toe+sign*line.apron;
+    for(const side of [-1,1]){
+      const p=line.sample(toe+sign*line.apron/2),out=new Vector3(-p.dz*side,0,p.dx*side);
+      const start=new Vector3(p.x,p.y-.67,p.z).add(out.scale(r.width/2+2));
+      assert.ok(new Ray(start,out.scale(-1),2.25).intersectsMesh(stone).hit,r.id+' solid retaining face');
+      for(const d of [inner,toe+sign*Math.min(.85,line.apron*.18)]){
+        const q=line.sample(d),s=side*(r.width/2-.27);
+        const ray=new Ray(new Vector3(q.x-q.dz*s,q.y+3,q.z+q.dx*s),Vector3.Down(),2.05);
+        assert.ok(ray.intersectsMesh(stone).hit,r.id+' newel is centered on the rail at both ends');
+      }
+    }
+    const p=line.sample(inner-sign*.1);
+    assert.ok(routes.bridgeSurfaceAt([r],p.x,p.z,p.y-2,true)?.solidApproach);
+    for(const fraction of [.08,.35,.68,.94]){
+      const d=toe+sign*line.apron*fraction;
+      const solid=[0,.09,-.09].some(delta=>{
+        const q=line.sample(d+delta);
+        return new Ray(new Vector3(q.x,q.y+.18,q.z),Vector3.Down(),.27).intersectsMesh(wood).hit;
+      });
+      assert.ok(solid,r.id+' walkable timber planks cover the entire ramp');
+    }
+  }
+  root.dispose();
+}
+engine.dispose();
+console.log('✓ Twelve region briefs, connected galleries, continuous floors, solid bridge approaches and centered rails');
 console.log(JSON.stringify({tunnelLength,bridges:bridges.map(b=>({id:b.id,length:b.points.reduce((n,p,i)=>i?n+Math.hypot(p.x-b.points[i-1].x,p.z-b.points[i-1].z):0,0)}))}));

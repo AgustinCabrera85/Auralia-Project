@@ -41,6 +41,84 @@ export async function verifySlopingWater(){
   }finally{scene.dispose();engine.dispose();}
 }
 
+/** A wide lake and its local tangent must agree even where the near plane
+ * clips the surface out of the depth texture during a dive. */
+export async function verifyClippedWaterline(){
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+  const engine=new Engine(canvas,false,{preserveDrawingBuffer:true}),scene=new Scene(engine);
+  const camera=new FreeCamera('waterline',Vector3.Zero(),scene);
+  camera.minZ=.15;camera.maxZ=100;
+  const background=MeshBuilder.CreatePlane('bank',{size:50},scene);
+  background.position.z=16;
+  const sand=new StandardMaterial('sand',scene);sand.disableLighting=true;sand.emissiveColor=new Color3(.7,.5,.3);
+  background.material=sand;
+  const lake=MeshBuilder.CreateGround('lake',{width:80,height:80},scene);
+  const clear=new StandardMaterial('clear',scene);clear.alpha=0;clear.backFaceCulling=false;
+  lake.material=clear;lake.metadata={inlandWater:true};
+  const effect=new SpeedMotionBlur(camera,engine);
+  const sample=async(finite)=>{
+    for(let i=0;i<200;i++){
+      camera.getViewMatrix(true);effect.updateWaterSurface(.02,0,0,0,0,0,finite);
+      scene.render();await new Promise(r=>setTimeout(r,10));
+      if(i>=5&&effect.optics.ready&&(!finite||effect.optics.surfaceReady)&&effect.postProcess.isReady())break;
+    }
+    scene.render();
+    const gl=engine._gl;
+    return [18,57,71,110].map(y=>{
+      const pixel=new Uint8Array(4);gl.readPixels(64,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      return [...pixel].slice(0,3);
+    });
+  };
+  try{
+    const results=[];
+    for(const eyeY of [-.015,.015]){
+      camera.position.y=eyeY;camera.setTarget(new Vector3(0,eyeY,16));
+      const expected=await sample(false),actual=await sample(true);
+      if(expected[3][0]-expected[0][0]<45)throw Error('air/water reference lost its waterline');
+      if(actual.some((p,i)=>p.some((v,c)=>Math.abs(v-expected[i][c])>4)))
+        throw Error('clipped waterline '+JSON.stringify({eyeY,actual,expected}));
+      results.push({eyeY,actual});
+    }
+    return results;
+  }finally{effect.dispose();scene.dispose();engine.dispose();}
+}
+
+/** The real colour sheet and the volume must meet at the near clip plane,
+ * even if the opaque bed is beyond the depth pass's 100 m range. */
+export async function verifyNearInterface(){
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+  const engine=new Engine(canvas,false,{preserveDrawingBuffer:true}),scene=new Scene(engine);
+  const camera=new FreeCamera('near-interface',Vector3.Zero(),scene);
+  camera.minZ=.15;camera.maxZ=400;
+  const wall=MeshBuilder.CreatePlane('warm-bed',{size:220},scene);
+  const bed=new StandardMaterial('bed',scene);bed.disableLighting=true;bed.emissiveColor=new Color3(.8,.45,.15);wall.material=bed;
+  const sheet=MeshBuilder.CreateGround('streamed-water',{width:380,height:380},scene);
+  const mask=RawTexture.CreateRGBATexture(new Uint8Array([127,127,127,255]),1,1,scene,false);
+  sheet.material=createWorldWaterMaterial(scene,'pool',{caustics:mask,waterfall:mask},{uClearWater:1,uFlowField:1,uCaustics:0});
+  sheet.setVerticesData('color',Array(4).fill([0,.35,.1,10]).flat());
+  sheet.setVerticesData('uv2',Array(4).fill([0,1]).flat());sheet.metadata={inlandWater:true};
+  const optics=new SpeedMotionBlur(camera,engine),results=[];
+  try{
+    for(const distance of [16,140])for(const tilt of [-.04,.04])for(const eye of [-.022,.022]){
+      wall.position.z=distance;camera.position.y=eye;camera.setTarget(new Vector3(0,eye+tilt*10,10));
+      for(let i=0;i<200;i++){
+        camera.getViewMatrix(true);updateWorldWaterMaterial(sheet.material,'pool',scene,0);
+        optics.updateWaterSurface(.02,0,0,0,0,0,true);scene.render();await new Promise(r=>setTimeout(r,8));
+        if(i>=5&&optics.optics.ready&&optics.optics.surfaceReady&&optics.postProcess.isReady()&&sheet.isReady(true))break;
+      }
+      const pixels=await engine.readPixels(64,4,1,120),rgb=y=>pixels.slice((y-4)*4,(y-4)*4+3);
+      let maxJump=0;
+      for(let y=9;y<48;y++)for(let c=0;c<3;c++)maxJump=Math.max(maxJump,Math.abs(rgb(y)[c]-rgb(y-1)[c]));
+      if(maxJump>8||rgb(112)[0]-rgb(16)[0]<65){
+        const depths=await Promise.all([optics.optics.depth,optics.optics.surfaceDepth].map(async r=>{const d=await r.getDepthMap().readPixels();return [16,34,36,38,45,48,52,60].map(y=>d[(y*128+64)*4]);}));
+        throw Error('water seam '+JSON.stringify({distance,eye,tilt,maxJump,depths,top:[...rgb(112)],bottom:[...rgb(16)]}));
+      }
+      results.push({distance,eye,tilt,maxJump});
+    }
+    return results;
+  }finally{optics.dispose();scene.dispose();engine.dispose();}
+}
+
 export async function verifyWaterBoundary(){
   const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;
   const engine=new Engine(canvas,false,{preserveDrawingBuffer:true});

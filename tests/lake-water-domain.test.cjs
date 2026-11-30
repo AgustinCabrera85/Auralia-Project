@@ -20,14 +20,25 @@ const {PlayableWorld}=require('../.test-build/world/geography/PlayableWorld.js')
   report.lakes.push({id:lake.id,...domain.stats,wet,fringe});
  }
  await world.prepareAround(1762,-1466);
- for(const [x,z,height] of [[1760,-1460,.8830965948552154],[1770,-1460,.9323353335258302],[1780,-1460,.7854488201738052],[1800,-1450,-.4821623983695933]]){
+ for(const [x,z,height] of [[1760,-1460,1.3781755511378482],[1770,-1460,1.3785145985771101],[1780,-1460,1.1458582009550589],[1800,-1450,-.8348165278867417]]){
   assert.ok(Math.abs(world.surface.heightAt(x,z)-height)<1e-9,'repair must not move the approved terrain');
-  const f=world.waterAt(x,z);assert.equal(f?.kind,'lake');assert.equal(f.level,1);
+  const f=world.waterFieldAt(x,z);assert.equal(f?.kind,'lake');assert.equal(f.level,1);
+  assert.equal(!!world.waterAt(x,z),height<f.level,'the rendered terrain decides which side of the shore is wet');
   assert.equal(world.oceanExclusion.valueAt(x,z),1,'reported blue strips no longer have an ocean owner');
   report.points.push({x,z,height,water:f,mask:1});
  }
  assert.ok(Math.abs(world.waterAt(1740,-1480).level-1.9954285622501842)<1e-9,'lake repair must not lift the adjoining river');
  assert.equal(world.waterAt(1760,-1500),null,'dry outer river shoulder stays dry');
+ // Across the flooded mouth the river mask used to introduce a 33 cm step.
+ let joins=0;
+ for(let z=-1470;z<=-1450;z++)for(let x=1700;x<=1770;x++){
+   const a=world.waterAt(x,z);if(!a)continue;
+   for(const [dx,dz] of [[1,0],[0,1]]){
+     const b=world.waterAt(x+dx,z+dz);if(!b||a.kind===b.kind)continue;
+     assert.ok(Math.abs(a.level-b.level)<.015,'Cumbres meets Nácar without a ridge across the water');joins++;
+   }
+ }
+ assert.ok(joins>30,'sample both sides of the actual mouth');
  assert.ok(world.stats.residentTiles<=9);world.dispose();
  await fs.mkdir('artifacts/geographic-source/lake-shore',{recursive:true});await fs.writeFile('artifacts/geographic-source/lake-shore/geometry.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 })().catch(e=>{console.error(e);process.exitCode=1});

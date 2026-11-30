@@ -2,16 +2,26 @@ export type CameraPoint = {x:number;y:number;z:number};
 
 /** Shared physical framing for the game and terrain comparison tool. */
 export const THIRD_PERSON_CAMERA={distance:11.5,minDistance:5.5,maxDistance:28,
-  targetHeight:2.05,sprintDistance:2.5,alpha:-Math.PI/2,beta:1.22,fov:.8,
+  targetHeight:2.05,swimTargetHeight:1.25,sprintDistance:2.5,alpha:-Math.PI/2,beta:1.22,fov:.8,
   minBeta:.14,maxBeta:2.90,angularSensitivity:650} as const;
 
-/** A diver's orbit follows the body, staying under the surface once submerged.
- * Terrain clearance is still resolved separately along this orbit. */
-export function swimmingCameraOrbit(targetY:number,waterY:number|null,beta:number,radius:number){
+/** Keep the whole near plane on the swimmer's side of the water. Blend the
+ * orbit limits with body depth so diving and resurfacing cross continuously. */
+export function swimmingCameraOrbit(focusY:number,waterY:number|null,beta:number,radius:number,submersion=0,slope=0){
   const distance=Math.min(radius,8);
-  const submerged=waterY!==null&&targetY<waterY-1.2;
-  const surfaceBeta=submerged?Math.acos(Math.max(-1,Math.min(1,(waterY!-.55-targetY)/distance))):0;
-  return {radius:distance,beta:Math.max(beta,surfaceBeta),targetHeight:1.25};
+  const {minBeta,maxBeta}=THIRD_PERSON_CAMERA;
+  if(waterY===null)return {radius:distance,beta,minBeta,targetY:focusY};
+  // At surface swim height the chest pivot is 0.4 units below the water.
+  const t=Math.min(1,Math.max(0,submersion,(waterY-focusY-.4)/.8));
+  const dive=t*t*(3-2*t);
+  const surfaceTarget=Math.max(focusY,waterY+.65),diveTarget=Math.min(focusY,waterY-.55);
+  const targetY=surfaceTarget+(diveTarget-surfaceTarget)*dive;
+  const tilt=Math.atan(slope);
+  const diveLimit=Math.acos(Math.max(-1,Math.min(1,(waterY-.55-targetY)/(distance*Math.hypot(1,slope)))))-tilt;
+  const lower=minBeta+dive*(Math.max(minBeta,diveLimit)-minBeta);
+  const surfaceLimit=Math.min(maxBeta,Math.max(minBeta,Math.PI/2-tilt));
+  const upper=surfaceLimit+dive*(maxBeta-surfaceLimit);
+  return {radius:distance,targetY,minBeta:lower,beta:Math.min(upper,Math.max(lower,beta))};
 }
 
 export const CAMERA_TERRAIN = {
@@ -21,6 +31,34 @@ export const CAMERA_TERRAIN = {
   sampleStep:.75,
   skyViewRadius:8
 } as const;
+
+/** Keep a third-person sight line along a bank. A diver can lift the orbit only
+ * as far as the water ceiling allows. Solid geometry is checked again by the caller. */
+export function bankCameraOrbit(target:CameraPoint, alpha:number, requestedBeta:number, radius:number,
+  minBeta:number, previousLift:number, dt:number, groundAt:(x:number,z:number)=>number) {
+  const requested = Math.max(minBeta, requestedBeta);
+  const cx = Math.cos(alpha), cz = Math.sin(alpha);
+  const clearance = (beta:number, limit:number) => {
+    const horizontal = Math.sin(beta), vertical = Math.cos(beta);
+    for(let r=.3; r<limit+.3; r+=.3){
+      const d=Math.min(r,limit);
+      if(target.y+vertical*d < groundAt(target.x+cx*horizontal*d,target.z+cz*horizontal*d)+.55)
+        return Math.max(CAMERA_TERRAIN.minRadius,d-.3);
+    }
+    return limit;
+  };
+  const framing = Math.min(THIRD_PERSON_CAMERA.minDistance,radius);
+  let best = requested, room = clearance(requested,framing);
+  // Search only if the requested orbit would enter the swimmer's space.
+  for(let angle=requested;room<framing && angle>minBeta;){
+    angle=Math.max(minBeta,angle-.12);
+    const candidate=clearance(angle,framing);
+    if(candidate>room){room=candidate;best=angle;}
+  }
+  const lift = Math.min(requested-minBeta,Math.max(requested-best,previousLift*Math.exp(-5*dt)));
+  const beta = requested-lift;
+  return {beta,lift,maxRadius:clearance(beta,radius)};
+}
 
 /** Keep the camera above the ground and stop before terrain blocks the view. */
 export function cameraTerrainView(target:CameraPoint,direction:CameraPoint,

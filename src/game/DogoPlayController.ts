@@ -75,7 +75,7 @@ export class DogoPlayController {
     const changed=!!this.target&&(this.target.context!==target.context||distance(this.target,target)>.12);
     const moving=!!this.target&&distance(this.target,target)/Math.max(.001,dt)>.15;
     this.target={...target};
-    if(!dog.visible||!target.supported||changed||moving||dog.locomotion==='swim'||dog.locomotion==='swimIdle'){
+    if(!dog.visible||dog.jumping||dog.climb||dog.searching||target.mountedSpeed!==undefined||!target.supported||changed||moving||dog.locomotion==='swim'||dog.locomotion==='swimIdle'){
       if(this.mode!=='none')this.finish();
       this.quiet=0;return false;
     }
@@ -99,7 +99,8 @@ export class DogoPlayController {
       let point:TraversalPosition;
       if(this.mode==='chaseTail'){
         const ramp=Math.min(1,this.elapsed/.55,Math.max(0,(4.6-this.elapsed)/.55));
-        this.circleAngle+=dt*3.6*ramp;
+        const tangentError=angle(this.circleAngle+Math.PI/2,dog.heading);
+        this.circleAngle+=dt*3.6*ramp*Math.max(0,Math.cos(tangentError));
         point={x:this.center!.x+Math.sin(this.circleAngle)*.8,y:dog.position.y,z:this.center!.z+Math.cos(this.circleAngle)*.8};
         dog.heading+=clamp(angle(this.circleAngle+Math.PI/2,dog.heading),-7*dt,7*dt);
         this.progress=Math.min(1,this.elapsed/4.6);
@@ -108,7 +109,8 @@ export class DogoPlayController {
         const d=distance(dog.position,this.goal!);
         const heading=this.mode==='retreat'?Math.atan2(target.x-dog.position.x,target.z-dog.position.z):Math.atan2(this.goal!.x-dog.position.x,this.goal!.z-dog.position.z);
         dog.heading+=clamp(angle(heading,dog.heading),-3*dt,3*dt);
-        const move=Math.min(d,dt*Math.min(2.3,Math.max(.3,d*3)));
+        const alignment=Math.max(0,Math.cos(angle(heading,dog.heading)));
+        const move=Math.min(d,dt*Math.min(2.3,Math.max(.3,d*3))*alignment**6);
         point={x:dog.position.x+(this.goal!.x-dog.position.x)*move/Math.max(.001,d),y:dog.position.y,z:dog.position.z+(this.goal!.z-dog.position.z)*move/Math.max(.001,d)};
         if(d<.045&&Math.abs(angle(heading,dog.heading))<.08){
           if(this.mode==='approach'){this.mode='greet';this.elapsed=0;}

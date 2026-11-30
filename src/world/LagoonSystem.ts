@@ -1,8 +1,9 @@
 import { Color3, Color4, DynamicTexture, Mesh, MeshBuilder, ParticleSystem, PointLight,
   Scene, ShaderMaterial, StandardMaterial, Texture, TransformNode, Vector3, Vector4, VertexData } from '@babylonjs/core';
 import { CASCADE_LAGOON, GROTTO_LINKS, GROTTO_NODES, GROTTO_PORTALS, GROTTO_WATER,
-  grottoRoomFloor, grottoSegment, grottoSurfaceAt, grottoJointNormal, grottoRoof, lagoonRadius, lagoonChannelAt, watershedDistance, LAGOON_CHANNELS, LAGOON_FALLS, LAGOON_SPRINGS } from './lagoonData';
+  grottoRoomFloor, grottoSegment, grottoSurfaceAt, grottoJointNormal, grottoRoof, lagoonRadius, lagoonChannelAt, watershedDistance, watershedPaths, LAGOON_FALLS, LAGOON_SPRINGS } from './lagoonData';
 import { createWorldWaterMaterial, updateWorldWaterMaterial } from './editor/LiveWaterProfiles';
+import { WATER_DEPTH_SCALE } from './water/InlandWaterSurface';
 import { loadWaterMasks } from './editor/AuraliaWaterProfiles';
 import { LagoonRockMaterial } from './materials/LagoonRockMaterial';
 import { RockColliderSystem } from './RockColliderSystem';
@@ -12,6 +13,7 @@ import type { ClimateFrame } from './climate/ClimateModel';
 import { createCascadeBedGeometry, createCascadeGeometry } from './water/CascadeGeometry';
 import type { RegionFrame } from './geography/PlayableWorld';
 import { CLEAR_RIVER_PROFILE, riverBankDistance } from './water/RiverProfile';
+import { waterSurfaceAt } from './geographicFeatures';
 
 /** Local scenery is streamed as a unit; plants use AuthoredAssets' shared GLB batches.
  * This watershed owns its continuous water surfaces. No rigid-body fluid particles. */
@@ -135,6 +137,18 @@ export class LagoonSystem {
   }
   private buildExterior(){
     const root=this.root('cuenca-tres-vertientes');this.exterior=root;
+    // Exposed basking shelves at two lake edges and the bank of the Velo.
+    for(const [cx,cz,reach,seed] of [[HEADWATER_LAKE.x,HEADWATER_LAKE.z,70,5],
+      [CASCADE_LAGOON.x,CASCADE_LAGOON.z,220,9],[-174,-995,35,12]]){
+      let wasWet=false;
+      for(let d=0;d<=reach;d+=2){
+        const x=cx+d,level=waterSurfaceAt(this.frame.x+x*this.frame.scale,this.frame.z+cz*this.frame.scale)?.level;
+        const ground=this.heightAt(x,cz);
+        const wet=level!=null&&ground+this.frame.y<level;
+        if(wasWet&&!wet){this.rock(root,x,ground-1.3,cz,3.2,4.7,2.9,seed);break;}
+        wasWet=wet;
+      }
+    }
     // The migrated world streams all horizontal water through GeographyStream;
     // keeping these native ribbons too would reintroduce a second surface.
     if(!this.frame.streamWater){
@@ -146,7 +160,7 @@ export class LagoonSystem {
       // Dry samples are clipped by the shoreline mask, never lowered into
       // underwater triangles. The entire lake shares one continuous datum.
       p.push(x,l.level+.04,z);uv.push(x/16,z/16);
-      col.push(wet?1-Math.min(1,(l.level-h)/.7):1,0,0,Math.max(0,Math.min(1,(l.level-h)/10)));
+      col.push(wet?1-Math.min(1,(l.level-h)/.7):1,0,0,Math.max(0,l.level-h)/WATER_DEPTH_SCALE);
       if(j&&i){const a=j*(nx+1)+i;idx.push(a,a-1,a-nx-2,a,a-nx-2,a-nx-1);}
     }
     this.mesh('laguna-superficie',p,idx,uv,root,this.pool,col);
@@ -169,17 +183,22 @@ export class LagoonSystem {
       this.rock(root,sx-dx*10,level-4,sz-dz*10,10,23,10,18);
     }
     for(const [n,f] of LAGOON_FALLS.entries()){
-      for(const side of [-1,1])for(let tier=0;tier<2;tier++){
-        const x=f.x+side*(f.width*.5+8+tier*13),z=f.z-7-tier*10;
-        this.rock(root,x,22,z,11+tier*5,f.top-20+tier*7,15+tier*8,n*7+tier+side);
+      // The streamed heightfield supplies the rock shoulders, the submerged
+      // bed and the lip. Separate shells here protrude through the moving water.
+      if(!this.frame.streamWater){
+        for(const side of [-1,1]){
+          const x=f.x+side*(f.width*.5+4),z=f.z-3*side;
+          const ground=this.heightAt(x,z);
+          this.rock(root,x,ground-4,z,4,6,5,n*7+side);
+        }
+        const spec={...f,seed:n*2.7};
+        const bed=createCascadeBedGeometry(spec,this.heightAt);
+        this.rockColliders.registerGeneratedMesh(this.mesh('lecho-cascada-'+f.id,
+          bed.positions,bed.indices,bed.uvs,root,this.wetStone));
+        const geometry=createCascadeGeometry(spec);
+        const curtain=this.mesh('cascada-'+f.id,geometry.positions,geometry.indices,geometry.uvs,root,this.fall,geometry.colors);
+        curtain.metadata={waterfall:true,curtainVertices:geometry.curtainVertices};
       }
-      const spec={...f,seed:n*2.7};
-      const bed=createCascadeBedGeometry(spec,this.heightAt);
-      this.rockColliders.registerGeneratedMesh(this.mesh('lecho-cascada-'+f.id,
-        bed.positions,bed.indices,bed.uvs,root,this.wetStone));
-      const geometry=createCascadeGeometry(spec);
-      const curtain=this.mesh('cascada-'+f.id,geometry.positions,geometry.indices,geometry.uvs,root,this.fall,geometry.colors);
-      curtain.metadata={waterfall:true,curtainVertices:geometry.curtainVertices};
       // Small upper spring pools settle at the same level as their feeding channel.
       const spray=new ParticleSystem('rocío-'+f.id,120,this.scene);
       spray.particleTexture=this.mistTexture;spray.emitter=new Vector3(this.frame.x+f.x*this.frame.scale,f.bottom+1+this.frame.y,this.frame.z+(f.z+f.run)*this.frame.scale);
@@ -210,7 +229,7 @@ export class LagoonSystem {
       const x=l.x+(i-nx/2)*step,z=l.z+(j-nz/2)*step;
       const depth=l.level-this.heightAt(x,z),wet=headwaterLakeRadius(x,z)<1.025;
       p.push(x,l.level+.045,z);uv.push(x/16,z/16);
-      col.push(wet?1-Math.min(1,Math.max(0,depth)/.45):1,0,0,Math.min(1,Math.max(0,depth)/7));
+      col.push(wet?1-Math.min(1,Math.max(0,depth)/.45):1,0,0,Math.max(0,depth)/WATER_DEPTH_SCALE);
       if(j&&i){const a=j*(nx+1)+i;idx.push(a,a-1,a-nx-2,a,a-nx-2,a-nx-1);}
     }
     this.mesh('laguna-alta-gemelas',p,idx,uv,root,this.pool,col);
@@ -218,7 +237,7 @@ export class LagoonSystem {
   /** Follow the continuous banks rather than stair-stepping on terrain cell edges.
    * Work is sliced over frames; every station shares one cross-section. */
   private *buildRivers(root:TransformNode):Generator<void,void,void>{
-    for(const [n,route] of LAGOON_CHANNELS.entries()){
+    for(const [n,route] of watershedPaths.entries()){
       const p:number[]=[],ix:number[]=[],uv:number[]=[],col:number[]=[],flow:number[]=[];
       let row=0,along=0;
       for(let s=1;s<route.length;s++){
@@ -253,13 +272,14 @@ export class LagoonSystem {
             const inPool=lagoonRadius(xx,zz)<1.015||highPool;
             const y=inPool?Math.min(localLevel,highPool?HEADWATER_LAKE.level:CASCADE_LAGOON.level):localLevel;
             p.push(xx,y+.045,zz);uv.push(across/16,(along+length*t)/16);flow.push(tx/tl,tz/tl);
-            col.push(inPool?1:1-Math.min(1,depth/.45),.35,.08,Math.min(1,depth/6));
+            col.push(inPool?1:1-Math.min(1,depth/.45),.35,.08,depth/WATER_DEPTH_SCALE);
             if(row&&i){const v=row*(segments+1)+i;ix.push(v,v-1,v-segments-2,v,v-segments-2,v-segments-1);}
           }row++;yield;
           if(n===0&&s===1&&j===0){
             // Close the upstream end with a curved pool. Its radial boundary
             // meets the real terrain, and its diameter shares the river's row.
-            const cp:number[]=[x,waterY(x,z)+.045,z],ci:number[]=[],cu:number[]=[x/16,z/16],cc:number[]=[0,0,0,.6],cf:number[]=[dx,dz];
+            const cp:number[]=[x,waterY(x,z)+.045,z],ci:number[]=[],cu:number[]=[x/16,z/16],
+              cc:number[]=[0,0,0,Math.max(0,waterY(x,z)-this.heightAt(x,z))/WATER_DEPTH_SCALE],cf:number[]=[dx,dz];
             const rings=12,sides=48,edge:{vx:number;vz:number;radius:number}[]=[];
             for(let k=0;k<=sides;k++){
               const angle=k/sides*Math.PI,vx=-nx*Math.cos(angle)-dx*Math.sin(angle),vz=-nz*Math.cos(angle)-dz*Math.sin(angle);
@@ -274,7 +294,7 @@ export class LagoonSystem {
             for(let ring=1;ring<=rings;ring++){
               for(let k=0;k<=sides;k++){
               const {vx,vz,radius}=edge[k],d=radius*ring/rings,xx=x+vx*d,zz=z+vz*d,level=waterY(xx,zz),depth=Math.max(0,level-this.heightAt(xx,zz));
-              cp.push(xx,level+.045,zz);cu.push(xx/16,zz/16);cf.push(dx,dz);cc.push(1-Math.min(1,depth/.45),.35,.08,Math.min(1,depth/6));
+              cp.push(xx,level+.045,zz);cu.push(xx/16,zz/16);cf.push(dx,dz);cc.push(1-Math.min(1,depth/.45),.35,.08,depth/WATER_DEPTH_SCALE);
               const v=1+(ring-1)*(sides+1)+k;
               if(k){if(ring===1)ci.push(0,v,v-1);else ci.push(v,v-sides-1,v-sides-2,v,v-sides-2,v-1);}
               }yield;
@@ -367,7 +387,7 @@ export class LagoonSystem {
       for(const [dx,dz] of [[0,0],[2,0],[2,2],[0,2]]){
         const floor=grottoSurfaceAt(x+dx,z+dz)?.height??GROTTO_WATER+1;
         p.push(x+dx,GROTTO_WATER,z+dz);uvs.push((x+dx)/16,(z+dz)/16);
-        colors.push(floor>=GROTTO_WATER?1:0,0,0,Math.min(1,(GROTTO_WATER-floor)/8));
+        colors.push(floor>=GROTTO_WATER?1:0,0,0,Math.max(0,GROTTO_WATER-floor)/WATER_DEPTH_SCALE);
       }ix.push(start,start+1,start+2,start,start+2,start+3);
     }
     this.mesh('gruta-agua',p,ix,uvs,root,this.pool,colors);this.merge(root);

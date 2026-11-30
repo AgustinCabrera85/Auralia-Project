@@ -4,7 +4,7 @@ import {hash01} from '../terrainData';
 import {nearTerrainHeightAt,nearTerrainSurfaceAt} from '../terrainLod';
 import {grassHabitatSampler} from './GrassHabitat';
 import {TRAVERSAL} from '../../game/traversalRules';
-import {brisaliaPlatformWeight,brisaliaRoadEdge,inBrisaliaFootprint} from '../brisaliaLayout';
+import {BRISALIA_BENCHES,BRISALIA_CARPENTRY,BRISALIA_SCALE,brisaliaPlatformWeight,brisaliaRoadEdge,inBrisaliaFootprint} from '../brisaliaLayout';
 import {vegetationTouchesWater} from '../geography/VegetationWater';
 
 export const GRASS_PATCH={size:24,spacing:1.5,nearStart:30,nearEnd:46,
@@ -58,8 +58,13 @@ export function* generateGrassPatchSteps(px:number,pz:number,world:ActiveWorldGe
   if((world.vegetationClearanceAt?.(x,z)??Infinity)<radius+.4)continue;
   // The old geography mask clears a whole circle around town. Only this
   // settlement uses its exact layout; other geographic road masks still apply.
-  if(village>0&&(inBrisaliaFootprint(localX,localZ,radius)||brisaliaRoadEdge(localX,localZ)<Math.max(1.1,radius)))continue;
-  const surface=nearTerrainSurfaceAt(x,z,heightAt),slope=Math.hypot(surface.slopeX,surface.slopeZ);
+  if(village>0){
+   const xM=localX/BRISALIA_SCALE,zM=localZ/BRISALIA_SCALE;
+   if(inBrisaliaFootprint(localX,localZ,radius+2.6)||brisaliaRoadEdge(localX,localZ)<radius+1.4||
+    BRISALIA_BENCHES.some(b=>Math.abs(xM-b.x)<3.2&&Math.abs(zM-b.z)<1.6)||
+    Math.abs(xM-BRISALIA_CARPENTRY.x)<3.1&&Math.abs(zM-BRISALIA_CARPENTRY.z)<2.3)continue;
+  }
+  const surface=nearTerrainSurfaceAt(x,z,heightAt,world.source.meshSpacing),slope=Math.hypot(surface.slopeX,surface.slopeZ);
   if(slope>.65||surface.height<=world.source.seaLevel+1.1)continue;
   if(!isGreen(x,z)||!isGreen(x-radius,z)||!isGreen(x+radius,z)||!isGreen(x,z-radius)||!isGreen(x,z+radius))continue;
   const water=world.waterAt(x,z),mask=world.masks(x,z);
@@ -75,7 +80,7 @@ export function* generateGrassPatchSteps(px:number,pz:number,world:ActiveWorldGe
   // Sink a tiny margin at triangle creases, keeping the whole card footprint grounded.
   let gap=0;
   for(const [dx,dz] of [[.45,0],[-.45,0],[0,.45],[0,-.45]])
-   gap=Math.max(gap,surface.height+surface.slopeX*dx+surface.slopeZ*dz-nearTerrainHeightAt(x+dx,z+dz,heightAt));
+   gap=Math.max(gap,surface.height+surface.slopeX*dx+surface.slopeZ*dz-nearTerrainHeightAt(x+dx,z+dz,heightAt,world.source.meshSpacing));
   matrix[13]-=gap+.018;
   result.push({x,z,variant,distant,matrix});
  }

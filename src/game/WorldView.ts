@@ -1,20 +1,24 @@
 import { paintTerrainRoads } from '../world/materials/TerrainRoadPaint';
+import { INLAND_SURFACE_OFFSET } from '../world/water/InlandWaterSurface';
 import { BrisaliaPalace } from '../world/palace/BrisaliaPalace';
-import { PALACE_APPROACH, palaceWorld } from '../world/palace/PalaceSite';
+import { PALACE_PAVED_APPROACHES, PALACE_RIVER_CROSSING, palaceWorld } from '../world/palace/PalaceSite';
 import { BrisaliaVillage } from '../world/BrisaliaVillage';
 import { audioSettings } from '../audio/AudioSettings';
+import { DogoBark } from '../audio/DogoBark';
 import { installSceneLightBudget } from '../world/SceneLightBudget';
 import { installGpuAssets } from '../world/GpuAssets';
+import { BrisaliaFauna } from './BrisaliaFauna';
 import { SantiDoubleJumpFX } from './SantiDoubleJumpFX.js';
 import { GroundSlamFX } from './GroundSlamFX.js';
 import { captureImpactGround, type ImpactProbe } from './GroundImpactSurface';
 import { WayfindingSystem } from '../world/WayfindingSystem';
 import { brisaliaWayfinding } from '../world/wayfindingData';
 import { installBrisaliaCherryTrees } from '../world/BrisaliaCherryTrees';
-import { BRISALIA_BUILDINGS, CASTLE_BUILDING, BRISALIA_ROADS, BRISALIA_SCALE, brisaliaRoadEdge, distanceToRoad, inBrisaliaFootprint } from '../world/brisaliaLayout';
+import { BRISALIA_BUILDINGS, BRISALIA_CARPENTRY, CASTLE_BUILDING, BRISALIA_ROADS, BRISALIA_SCALE, brisaliaRoadEdge, distanceToRoad, inBrisaliaFootprint } from '../world/brisaliaLayout';
+import { dressBrisaliaArtisan } from '../world/BrisaliaArtisans';
 import { inNacarPalaceFootprint } from '../world/geography/NacarPalace';
 import {
-  ArcRotateCamera, ArcRotateCameraPointersInput, Color3, DirectionalLight, Engine, HemisphericLight,
+  ArcRotateCamera, Color3, DirectionalLight, Engine, HemisphericLight,
   Mesh, MeshBuilder, Scene, SceneInstrumentation, StandardMaterial, TransformNode, Vector3,
   VertexBuffer, VertexData, PointLight, type AbstractMesh
 } from '@babylonjs/core';
@@ -44,7 +48,7 @@ import { GeographyStream } from '../world/GeographyStream';
 import { MountainPassSystem } from '../world/MountainPassSystem';
 import { LagoonSystem } from '../world/LagoonSystem';
 import { GROTTO_WATER, grottoSurfaceAt, lagoonWaterAt } from '../world/lagoonData';
-import { groundRoads, mountainTrailSurfaceAt } from '../world/mountainTrails';
+import { groundRoads } from '../world/mountainTrails';
 import { setWorldWaterContacts } from '../world/editor/LiveWaterProfiles';
 import { bridgeRailBlocks, bridgeSurfaceAt, tunnelSurfaceAt, MOUNTAIN_PORTALS } from '../world/mountainRoutes';
 import { OceanWater } from '../world/water/OceanWater';
@@ -58,7 +62,7 @@ import { propsForChunk } from '../world/worldPropsData';
 import { GEOLOGY_FORMATIONS, geologyLocal, geologyPoint, sameGeologyFormation } from '../world/geologyData';
 import { selectRockPart } from '../world/rockPackData';
 import { vegetationForChunk, type VegetationExclusion } from '../world/vegetationData';
-import { bridgeDeckAt, isInlandWater, waterSurfaceAt } from '../world/geographicFeatures';
+import { ARROYO_CROSSING, isInlandWater, waterSurfaceAt } from '../world/geographicFeatures';
 import { sampleRiverFlow } from '../world/water/riverFlow';
 import { POINTS_OF_INTEREST, pointOfInterest } from '../world/pointsOfInterest';
 import { createPointOfInterestView, createPlacedPointOfInterestView } from '../world/PointOfInterestView';
@@ -69,16 +73,20 @@ import { CharacterTraversalController, type ActionMotionKind,
 import { TRAVERSAL, type GroundHit } from './traversalRules';
 import { terrainWallAt } from './TerrainTraversal';
 import { CAMERA_TERRAIN, THIRD_PERSON_CAMERA, CameraObstructionProbe, cameraRadiusAfterCollision,
-  cameraTerrainView, swimmingCameraOrbit } from './cameraTerrain';
+  bankCameraOrbit, cameraTerrainView, swimmingCameraOrbit } from './cameraTerrain';
 import { nearTerrainHeightAt, nearTerrainSurfaceAt } from '../world/terrainLod';
 import { GameTelemetry } from './GameTelemetry';
 import { FrameWorkScheduler } from '../world/FrameWorkScheduler';
 import { SantiCharacter } from './SantiCharacter';
 import { AssetPlacementDebug } from './AssetPlacementDebug';
 import { DogoCompanion } from './DogoCompanion';
+import {DOG_SCENT_RADIUS,type DogoFind,type DogoNose} from './DogoDiscovery';
+import { LagoonMonster } from './LagoonMonster';
+import { SkeletonEncounters } from './SkeletonEncounters';
 import { CharacterShadows } from './CharacterShadows';
 import { SANTI_COMBAT, combatInputForKey, type SantiActionName } from './SantiCatalog';
 import { DoubleTapSprint } from './DoubleTapSprint';
+import { GameCameraPointersInput, GameMouseControls } from './GameMouseControls';
 import { SpeedMotionBlur } from './SpeedMotionBlur';
 import { SantiSprintDust, type DustGround, type DustSurface } from './SantiSprintDust.js';
 import { readRenderQuality, renderResolution, saveRenderQuality, type RenderQuality } from './renderResolution';
@@ -125,6 +133,7 @@ type BuildPreview = { localX: number; localZ: number; type: BuildType; rotation:
   valid: boolean; message: string; plan:BuildPlan|null };
 
 type WorldCallbacks = {
+  onDogoSignal?:(signal:DogoSignal|null)=>void;
   notify: (message: string) => void;
   dialogue: (name: string, text: string) => void;
   openCraft: () => void;
@@ -139,6 +148,7 @@ type WorldCallbacks = {
 };
 
 const TOWN_OFFSET = { x: 0, z: 0 };
+export type DogoSignal={x:number;y:number;direction:number|null;distance:number;find?:string};
 const ISLAND_OFFSET = { x: -210, z: 420 };
 
 /** Vista del mundo con terreno por chunks y vegetación GLB compartida. */
@@ -150,6 +160,7 @@ export class WorldView {
   readonly engine: Engine;
   readonly scene: Scene;
   readonly camera: ArcRotateCamera;
+  private readonly mouseControls:GameMouseControls;
   private readonly climate:EnvironmentSystem;
   private readonly unsubscribeAudio:()=>void;
   private readonly tornadoes:RareTornadoes;
@@ -174,8 +185,14 @@ export class WorldView {
   private santi:SantiCharacter|null=null;
   private readonly assetPlacement=import.meta.env.DEV?new AssetPlacementDebug():null;
   private dogo:DogoCompanion|null=null;
+  private readonly barkSound=new DogoBark();
+  private seenBark=0;
+  private showingBark=false;
+  private readonly lagoonMonster:LagoonMonster|null;
+  private readonly skeletons:SkeletonEncounters|null;
   private readonly characterShadows:CharacterShadows;
   private attackSerial=0;
+  private hurtGrace=0;
   private movementTime = 0;
   private interactTarget: Interactable | null = null;
   private previousHint = '';
@@ -192,6 +209,7 @@ export class WorldView {
   private get insideUnderground(){return this.mountainPasses.inside||this.lagoon.inside||this.volcanicCave.inside;}
   private readonly vegetation: VegetationSystem;
   private readonly birds: BirdFlockSystem;
+  private readonly fauna:BrisaliaFauna;
   private readonly grass: GrassSectorSystem;
   private readonly props: WorldPropSystem;
   private readonly authoredWater:AuthoredWater;
@@ -220,7 +238,10 @@ export class WorldView {
   private readonly cameraObstructionProbe=new CameraObstructionProbe();
   private readonly cameraLiftProbe=new CameraObstructionProbe();
   private cameraFrameDt=0;
-  private readonly closeCameraMeshes=new Map<AbstractMesh,boolean>();
+  private shoreLift=0;
+  private cameraSubmersion=0;
+  private shoreFollowSeconds=0;
+  private readonly cameraHiddenBodies=new Map<TransformNode, Map<AbstractMesh,number>>();
   private renderQuality=readRenderQuality();
   private placingMainland=false;
   readonly village:BrisaliaVillage;
@@ -283,8 +304,25 @@ export class WorldView {
     this.camera.maxZ = LANDSCAPE_ATMOSPHERE_CONFIG.cameraFar;
     this.camera.panningSensibility = 0;
     this.camera.inertia = 0.42;
+    this.mouseControls=new GameMouseControls(canvas,{
+      canCapture:()=>this.canUseMouse()&&!this.placement,
+      attack:()=>{
+        if(!this.fauna.riding&&this.traversal.mode==='grounded'&&!this.abilities.manager.controlLocked)
+          this.santi?.requestAttack(this.store.state.equippedItem??'unarmed');
+      },
+      release:()=>{
+        this.pressed.clear();this.sprintTap.reset();
+        this.jumpRequested=false;this.airKickRequested=false;
+        this.abilities.interrupt();this.traversal.setAttackHold(0);
+        this.santi?.prepareCombat(this.store.state.equippedItem??'unarmed',false);
+        this.camera.inertialAlphaOffset=0;this.camera.inertialBetaOffset=0;
+      },
+      error:()=>this.callbacks.notify('No se pudo capturar el mouse. Hacé clic para volver a intentarlo.')
+    });
+    this.camera.inputs.removeByType('ArcRotateCameraPointersInput');
+    const pointerInput=new GameCameraPointersInput(()=>this.mouseControls.locked&&this.canUseMouse());
+    this.camera.inputs.add(pointerInput);
     this.camera.attachControl(canvas, true);
-    const pointerInput=this.camera.inputs.attached.pointers as ArcRotateCameraPointersInput;
     pointerInput.angularSensibilityX=THIRD_PERSON_CAMERA.angularSensitivity;
     pointerInput.angularSensibilityY=THIRD_PERSON_CAMERA.angularSensitivity;
     this.climate=new EnvironmentSystem(this.scene,this.camera,sun,hemi,
@@ -311,8 +349,8 @@ export class WorldView {
     this.mainland=new TerrainStream(this.scene,continentRoot,{},geographicWorld??undefined);
     this.geography=new GeographyStream(this.scene,continentRoot);
     this.mountainPasses=new MountainPassSystem(this.scene,continentRoot,
-      (x,z)=>nearTerrainHeightAt(x,z,sampleMainlandHeight),geographicWorld?.town);
-    paintTerrainRoads(this.mainland.material,[...groundRoads(this.mountainPasses.trails),...(geographicWorld?[PALACE_APPROACH]:[])]);
+      (x,z)=>nearTerrainHeightAt(x,z,sampleMainlandHeight),geographicWorld?.town,[geographicWorld?PALACE_RIVER_CROSSING:ARROYO_CROSSING]);
+    paintTerrainRoads(this.mainland.material,[...groundRoads(this.mountainPasses.trails),...this.mountainPasses.pavedEntrances,...(geographicWorld?PALACE_PAVED_APPROACHES:[])]);
     geographicWorld?.addVegetationRoutes([...this.mountainPasses.bridges,...this.mountainPasses.trails]);
     this.lagoon=new LagoonSystem(this.scene,continentRoot,
       (x,z)=>nearTerrainHeightAt(x,z,sampleMainlandHeight),geographicWorld?.lagoon);
@@ -336,7 +374,8 @@ export class WorldView {
       radius:Math.hypot(CASTLE_BUILDING.width,CASTLE_BUILDING.depth)/2+2,excludeGrass:false,buildingId:'B28'});
     this.vegetationExclusions.push({...this.volcanicCave.entrance,radius:30});
     this.village=new BrisaliaVillage(this.scene,continentRoot,geographicWorld?.town??{x:0,z:0},
-      (x,z)=>geographicWorld?.surface.heightAt(x,z)??sampleMainlandHeight(x,z),geographicWorld?.palace);
+      (x,z)=>geographicWorld?.surface.heightAt(x,z)??sampleMainlandHeight(x,z),geographicWorld?.palace,
+      geographicWorld?(x,z)=>geographicWorld.waterAt(x,z)?.level??null:undefined);
     this.brisaliaPalace=geographicWorld?new BrisaliaPalace(this.scene,continentRoot,geographicWorld.brisaliaPalace.groundHeight,this.characterShadows.generator):null;
     if(geographicWorld)this.vegetationExclusions.push({...palaceWorld(0,28),radius:150});
     const guideSites=brisaliaWayfinding(geographicWorld?.town??{x:0,z:0});
@@ -379,6 +418,14 @@ export class WorldView {
     this.authoredWater=new AuthoredWater(this.scene,continentRoot);
     this.authoredWater.sync();
     this.authoredAssets=new AuthoredAssets(this.scene,continentRoot);
+    const town=geographicWorld?.town??{x:0,z:0};
+    this.fauna=new BrisaliaFauna(this.scene,town,this.characterShadows,(x,z)=>
+      !inBrisaliaFootprint(x-town.x,z-town.z,3)&&!blocksAuthoredMovement(x,z)&&
+      !this.store.state.structures.some(s=>Math.hypot(s.x-x,s.z-z)<footprint(s).radius+2),{
+        frame:this.lagoon.frame,height:buildHeight,water:(x,z)=>waterSurfaceAt(x,z)?.level??null,
+        rocks:(x,z)=>[...this.props.perchCandidates(x,z,85),...this.lagoon.rockColliders.perchCandidates(x,z,85)]
+      },position=>store.parkHorse(position));
+    this.fauna.restoreHorse(store.state.horsePosition);
     this.birds=new BirdFlockSystem(this.scene,continentRoot,{
       ground:geographicWorld?(x,z)=>geographicWorld.heightAt(x,z):buildHeight,
       groundSpacing:geographicWorld?.meshSpacing,
@@ -418,6 +465,7 @@ export class WorldView {
         scope:`${store.state.zone}:${this.floating?.id??''}:${this.volcanicCave.inside}:${this.lagoon.inside}:${this.mountainPasses.inside}`,
         playerState:this.traversal.mode,
         blocked:!this.abilityFocus||document.hidden?'Juego en pausa.':this.blocked()?'Cerrá el panel para activar.':
+          this.fauna.riding?'Bajá del caballo para usar un poder.':
           this.assetPlacement?.capturesControls?'Cerrá el editor de assets.':this.placement?'Salí del modo construcción.':
           this.geographyLoading||this.geographyFailure||this.igneousTransition?'Esperá a que termine el viaje.':
           this.traversal.slopeSlideDirection?'Buscá suelo firme.':null};
@@ -428,6 +476,10 @@ export class WorldView {
         }
         return this.insideUnderground||!!this.floating?.id||y>(this.geographicWorld?.seaLevel??MAINLAND.waterLevel)+.05;
       },()=>PROVISIONAL_SWORD_DAMAGE),callbacks.notify,(origin,direction,length)=>flameSurfaces.trace(origin,direction,length));
+    this.lagoonMonster = geographicWorld ? new LagoonMonster(this.scene, this.abilities.targets, this.characterShadows,
+      callbacks.notify, (x,z) => this.enemyHit(x,z,16)) : null;
+    this.skeletons=geographicWorld?new SkeletonEncounters(this.scene,this.abilities.targets,this.characterShadows,
+      callbacks.notify,(x,z,damage)=>this.enemyHit(x,z,damage),store):null;
     this.activateZone(store.state.zone);
     this.climate.configureRain((x,z)=>this.rainSurfaceAt(x,z),this.renderQuality==='performance'?'low':'medium');
     this.callbacks.onClimate(this.climate.frame);
@@ -459,6 +511,7 @@ export class WorldView {
       this.updateCameraOcclusion(this.cameraFrameDt,this.zones.get(this.store.state.zone)!);
       // Evaluate immersion after the orbit/occlusion has placed the active camera.
       this.scene.activeCamera?.getViewMatrix(true);
+      this.updateCameraBodyVisibility();
       const collisionEnd=start?performance.now():0;
       this.climate.updatePrecipitation(this.cameraFrameDt,paused);
       this.tornadoes.update(this.cameraFrameDt,this.climate.frame,this.player.position,this.camera,
@@ -490,12 +543,14 @@ export class WorldView {
       const slopeZ=sloped?((waterSurfaceAt(eye.x,eye.z+1)?.level??water!)-
         (waterSurfaceAt(eye.x,eye.z-1)?.level??water!))*.5:0;
       this.lagoon.updateView(eye,this.player.position,water??null,this.player);
-      this.speedMotionBlur.updateWaterSurface(this.cameraFrameDt,water??null,
+      const finite=!!this.geographicWorld&&!this.lagoon.inside&&!!this.geographicWorld.waterFieldAt(eye.x,eye.z);
+      this.speedMotionBlur.updateWaterSurface(this.cameraFrameDt,water==null?null:water+(finite?INLAND_SURFACE_OFFSET:0),
         flow?flow.directionX*flow.velocity:0,flow?flow.directionZ*flow.velocity:0,slopeX,slopeZ,
-        !!this.geographicWorld&&!this.lagoon.inside&&!!this.geographicWorld.waterFieldAt(eye.x,eye.z));
+        finite);
       if(start)this.telemetry?.recordCamera(performance.now()-start,collisionEnd-start,precipitationEnd-collisionEnd);
     },-1,true); // Other materials consume the resolved atmosphere this frame.
     this.engine.runRenderLoop(() => {
+      this.mouseControls.update();
       // Initial entry and explicit travel keep the previous image until the
       // destination has a complete horizon. Ordinary streaming never gates here.
       if(this.startupActive||this.geographyLoading||this.geographyFailure)return;
@@ -538,7 +593,7 @@ export class WorldView {
     this.vegetationCenter='';this.streamMainland(p.x,p.z,0);
     this.authoredAssets.update(p.x,p.z);
     this.callbacks.onStartupProgress?.(85,'Recibiendo a los habitantes de Brisalia…');
-    await Promise.all([this.avatarLoad,this.companionLoad,this.village.ready,this.brisaliaPalace?.ensureNear(p.x,p.z)]);check();
+    await Promise.all([this.avatarLoad,this.companionLoad,this.village.ready,this.birds.prepareVisuals(next),this.brisaliaPalace?.ensureNear(p.x,p.z)]);check();
     const recovery=this.village.entryRecoveryAt(p.x,p.y,p.z);
     if(recovery!==null){this.traversal.teleport(p.x,recovery,p.z);this.player.position.y=recovery;}
     performance.mark('auralia:residents-ready');
@@ -570,6 +625,7 @@ export class WorldView {
     else this.engine.resize();
   };
   private readonly onBlur = () => {
+    this.mouseControls.release();
     this.climate.pauseRain(true);
     this.resetMovementEffects();
     this.abilityFocus=false;this.abilities?.interrupt();this.traversal.setAttackHold(0);
@@ -595,7 +651,13 @@ export class WorldView {
       'shift', 'e', 'r', 'q', 'f', ' '].includes(key)) e.preventDefault();
     this.pressed.add(key);
     if (e.repeat || this.blocked() || this.assetPlacement?.capturesControls || this.abilities.manager.controlLocked) return;
+    if(key==='l'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){this.callbacks.notify(this.callHorse());return;}
     if(key==='shift')this.sprintTap.press(performance.now());
+    if(this.fauna.riding){
+      if(key==='e')this.interact();
+      if(key===' '&&!this.placement)this.jumpRequested=true;
+      return;
+    }
     if(this.landscapeDebug?.handleKey(key)){e.preventDefault();return;}
     if(key===' '&&!this.placement)this.jumpRequested=true;
     if(!this.placement){
@@ -645,8 +707,17 @@ export class WorldView {
     this.pressed.delete(key);
     if(key==='shift')this.sprintTap.release();
   };
+  private canUseMouse():boolean{
+    return this.abilityFocus&&!document.hidden&&!this.blocked()&&!this.assetPlacement?.capturesControls&&
+      !this.startupActive&&!this.geographyLoading&&!this.geographyFailure&&!this.igneousTransition;
+  }
   private readonly onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || this.blocked() || !this.traversal.canBuild) return;
+    if(e.button!==0||!this.canUseMouse())return;
+    if(!this.placement&&e.pointerType==='mouse'&&
+      (this.mouseControls.locked||!this.traversal.canBuild)){
+      this.mouseControls.primaryAction();return;
+    }
+    if(!this.traversal.canBuild)return;
     if(!this.placement){
       const hit=this.scene.pick(this.scene.pointerX,this.scene.pointerY,
         mesh=>typeof mesh.metadata?.structureId==='string');
@@ -654,6 +725,7 @@ export class WorldView {
       this.selectedStructureId=id??null;
       this.callbacks.onStructureSelected(id?
         this.store.state.structures.find(s=>s.id===id)??null:null);
+      if(!id&&e.pointerType==='mouse')this.mouseControls.primaryAction();
       return;
     }
     this.refreshPreview();
@@ -685,6 +757,13 @@ export class WorldView {
   private createSea(): void {
     this.ocean = new OceanWater(this.scene, { waveStrength: .85, normalStrength: 1 });
   }
+
+  private readonly shadowTerrainHeight=(worldX:number,worldZ:number):number|null=>{
+    const origin=this.zones.get('brisalia')!.offset;
+    const x=worldX-origin.x,z=worldZ-origin.z;
+    if(this.geographicWorld&&!this.geographicWorld.isReady([x-4,z-4,x+4,z+4]))return null;
+    return origin.y+sampleMainlandHeight(x,z);
+  };
 
   private terrainHeight(x: number, z: number, zone: IslandInfo): number {
     if(zone.id==='brisalia')return sampleMainlandHeight(x,z);
@@ -825,7 +904,7 @@ export class WorldView {
     // Marca flotante que destaca interacciones para niños sin sobrecargar la escena.
     if(node.resource==='wood')return;
     const markerHeight = node.resource === 'spark' ? 5.2 :
-      node.type === 'npc' ? 4.3 : node.type === 'dock' ? 4.8 : 3.5;
+      node.type === 'npc' ? (node.visual.metadata?.artisan ? 5.15 : 4.3) : node.type === 'dock' ? 4.8 : 3.5;
     const mark = this.ball(`marcador-${node.id}`, node.visual, 0.57, 0, markerHeight, 0,
       this.mat(node.type === 'dock' ? 'marca-navegacion' : 'marca-interactiva', node.type === 'dock' ? '#81e7ff' : '#f8de75', 0.6));
     mark.isPickable = false;
@@ -845,11 +924,16 @@ export class WorldView {
 
   private npc(zone: IslandInfo, id: string, label: string, dialogue: string, x: number, z: number, color: string): void {
     const root = this.host(zone, `npc-${id}`, x, z);
+    if(zone.id==='brisalia'&&['aro','mira','nilo'].includes(id)){
+      root.metadata={artisan:true};
+      dressBrisaliaArtisan(root,id,color,this.mat('brisalia:ropa-aldeana','#ffffff'));
+    }else{
     const fabric = this.mat(`ropa-${id}`, color);
     this.cyl('cuerpo', root, 1.65, 2.1, 0, 1.6, 0, fabric);
     this.ball('cabeza', root, 1.35, 0, 3.25, 0, this.mat('piel-npc', '#edc3a0'));
     this.cyl('pierna-1', root, 0.45, 1.15, -0.4, 0.53, 0, this.mat('botas', '#675447'));
     this.cyl('pierna-2', root, 0.45, 1.15, 0.4, 0.53, 0, this.mat('botas', '#675447'));
+    }
     this.markInteraction(zone, {
       id, label, verb: `Hablar con ${label}`, type: 'npc', localPosition: new Vector3(x, 0, z),
       visual: root, dialogue, enabled: true
@@ -880,7 +964,8 @@ export class WorldView {
   private populateMainland(): void {
     const zone = this.zones.get('brisalia')!;
     for(const b of BRISALIA_BUILDINGS)this.vegetationExclusions.push({x:b.x,z:b.z+b.footprintOffsetZ,radius:Math.hypot(b.width,b.depth)/2+2,excludeGrass:false,buildingId:b.id});
-    for(const r of BRISALIA_ROADS)for(let i=1;i<r.points.length;i++){
+    // The geographic world indexes exact lane, doorstep and deck clearances.
+    if(!this.geographicWorld)for(const r of BRISALIA_ROADS)for(let i=1;i<r.points.length;i++){
       const [ax,az]=r.points[i-1],[bx,bz]=r.points[i],n=Math.ceil(Math.hypot(bx-ax,bz-az)/3);
       for(let j=0;j<=n;j++)this.vegetationExclusions.push({x:ax+(bx-ax)*j/n,z:az+(bz-az)*j/n,radius:r.width/2+2,excludeGrass:false});
     }
@@ -928,12 +1013,11 @@ export class WorldView {
       this.rock(zone, x, z);
     }
     // Primera mesa de trabajo.
-    const table = this.host(zone, 'banco-carpinteria', -18*BRISALIA_SCALE, -59*BRISALIA_SCALE);
-    this.box('mesa', table, 4.5, 0.35, 2.8, 0, 1.6, 0, this.mat('madera-taller', '#a66d3c'));
-    for (const dx of [-1.8, 1.8]) for (const dz of [-1, 1]) this.cyl('pata', table, 0.38, 1.8, dx, 0.82, dz, this.mat('madera-patas', '#755136'));
+    const workX=BRISALIA_CARPENTRY.x*BRISALIA_SCALE,workZ=BRISALIA_CARPENTRY.z*BRISALIA_SCALE;
+    const table = this.host(zone, 'banco-carpinteria', workX, workZ);
     this.markInteraction(zone, {
       id: 'taller', label: 'Banco de trabajo', verb: 'Abrir recetas', type: 'workbench',
-      localPosition: new Vector3(-18*BRISALIA_SCALE, 0, -59*BRISALIA_SCALE), visual: table, enabled: true
+      localPosition: new Vector3(workX, 0, workZ), visual: table, enabled: true
     });
     this.npc(zone, 'aro', 'Arlo, el carpintero', '¡Bienvenido a Brisalia! Recogé madera y piedra, fabricá un martillo y construí tu hogar en el claro marcado.', -18*BRISALIA_SCALE, -64*BRISALIA_SCALE, '#b25c45');
     this.npc(zone, 'mira', 'Mira, la herrera', 'En Altapiedra hay talleres inmensos. Por ahora, aprendé a reconocer el cobre en las rocas del valle.', 18*BRISALIA_SCALE, -59*BRISALIA_SCALE, '#4c7a9b');
@@ -973,7 +1057,7 @@ export class WorldView {
       if(this.geographicWorld){
         const destination=this.geographicWorld.destination(place.id);if(!destination)continue;
         const visual=createPlacedPointOfInterestView(this.scene,zone.root,place,destination,
-          (x,z)=>bridgeSurfaceAt(this.mountainPasses.bridges,x,z)?.height??this.geographicWorld!.surface.heightAt(x,z),
+          (x,z)=>bridgeSurfaceAt(this.mountainPasses.structuralRoutes,x,z)?.height??this.geographicWorld!.surface.heightAt(x,z),
           this.mountainPasses.visualFor(destination.visualId??destination.id));
         // populateMainland translates interactions once, after all local content.
         this.markInteraction(zone,{id:place.id,label:destination.name,verb:`Examinar: ${destination.name}`,type:'lore',
@@ -1089,7 +1173,7 @@ export class WorldView {
     this.santi=santi;
     this.avatarLoad=santi.load().then(ready=>{
       if(ready&&this.santi===santi){
-        this.playerBody.setEnabled(false);this.characterShadows.add(this.player);
+        this.playerBody.setEnabled(false);this.characterShadows.add(this.player,'player');
         santi.onAbilityPose=()=>{this.sampleAbilityGroundImpact();this.abilities.afterPose();};
       }
     }).catch(error=>{
@@ -1098,13 +1182,14 @@ export class WorldView {
     const dogo=new DogoCompanion(this.scene);
     this.dogo=dogo;
     this.companionLoad=dogo.load().then(()=>{
-      if(this.dogo===dogo)this.characterShadows.add(dogo.root);
+      if(this.dogo===dogo)this.characterShadows.add(dogo.root,'dog');
     }).catch(error=>{
       if(this.dogo===dogo){dogo.failure=String(error);console.warn('No se pudo cargar Dogo.',error);}
     });
   }
 
   activateZone(id: ZoneId): void {
+    this.fauna.leave();this.santi?.setRiderSeat(undefined,0);
     this.climate.resetRain();
     this.tornadoes.reset();
     this.resetMovementEffects();
@@ -1223,7 +1308,7 @@ export class WorldView {
       const arrival=findPlaceArrival(place,{
         town:this.geographicWorld.town,
         sample:(xx,zz)=>{
-          const bridge=bridgeSurfaceAt(this.mountainPasses.bridges,xx,zz);
+          const bridge=bridgeSurfaceAt(this.mountainPasses.structuralRoutes,xx,zz);
           return bridge?{height:bridge.height,slopeX:Math.sqrt(1/(bridge.normalY*bridge.normalY)-1),slopeZ:0}:
             this.geographicWorld!.surface.surfaceAt(xx,zz);
         },
@@ -1248,7 +1333,7 @@ export class WorldView {
     if(this.mountainPasses.inside)this.mountainPasses.leave(this.mountainPasses.returnPortal.id);
     if(this.lagoon.inside)this.lagoon.leave(this.lagoon.returnPortal.id);
     if(this.store.state.zone!=='brisalia')this.store.travel('brisalia');
-    this.store.setPlayerPosition('brisalia',x,z);
+    this.store.setPlayerPosition('brisalia',x,z,undefined,this.fauna.riding?this.fauna.parkingPlace:undefined);
     this.activateZone('brisalia');
     this.callbacks.notify(`Explorando: ${name}`);
   }
@@ -1268,7 +1353,7 @@ export class WorldView {
       }
       await this.geographicWorld.prepareAround(p.x,p.z);
       await this.mainland.prepareHorizon(p.x,p.z);
-      this.store.setPlayerPosition('brisalia',p.x,p.z,id);
+      this.store.setPlayerPosition('brisalia',p.x,p.z,id,this.fauna.riding?this.fauna.parkingPlace:undefined);
       this.activateZone('brisalia');
       this.resetMovementEffects();this.traversal.teleport(p.x,p.y,p.z);this.player.position.set(p.x,p.y,p.z);
       this.camera.setTarget(this.player.position.add(new Vector3(0,2.05,0)),false,false,true);
@@ -1347,8 +1432,8 @@ export class WorldView {
   private walkHeightAt(x:number,z:number):number {
     if(this.floating?.id){const hit=this.floating.colliders.queryGround(x,z,5000,10000,.33);if(hit)return hit.height;}
     if(this.placingMainland){x+=this.geographicWorld!.town.x;z+=this.geographicWorld!.town.z;}
-    return bridgeSurfaceAt(this.mountainPasses.bridges,x,z)?.height??
-      (this.geographicWorld?null:bridgeDeckAt(x,z))??nearTerrainHeightAt(x,z,sampleMainlandHeight);
+    return this.village?.footbridgeHeight(x,z)??bridgeSurfaceAt(this.mountainPasses.structuralRoutes,x,z)?.height??
+      nearTerrainHeightAt(x,z,sampleMainlandHeight);
   }
 
   /** Runs only on a dust step (at most 9/s), using the controller's local support query. */
@@ -1415,11 +1500,10 @@ export class WorldView {
       if(!this.mainland.coverageAt(lx,lz)||this.geographicWorld&&!this.geographicWorld.isReady([lx,lz,lx+.01,lz+.01]))return null;
       height=nearTerrainHeightAt(lx,lz,sampleMainlandHeight);
       water=waterSurfaceAt(lx,lz)?.level??(this.geographicWorld?.seaLevel??MAINLAND.waterLevel);
-      const bridge=bridgeSurfaceAt(this.mountainPasses.bridges,lx,lz,768)?.height;
-      const trail=mountainTrailSurfaceAt(this.mountainPasses.trails,lx,lz,768)?.height;
+      const bridge=bridgeSurfaceAt(this.mountainPasses.structuralRoutes,lx,lz,768)?.height;
       const built=buildingFloorAt(lx,lz,768,this.store.state.structures);
       const roof=Math.max(this.village.rainHeight(x,z)??-Infinity,this.brisaliaPalace?.collision.rainHeight(x,z)??-Infinity);
-      height=Math.max(height,bridge??-Infinity,trail??-Infinity,built??-Infinity,(roof??-Infinity)-o.y);
+      height=Math.max(height,bridge??-Infinity,built??-Infinity,(roof??-Infinity)-o.y);
     }else{
       height=this.y(zone,lx,lz);
       if((lx/zone.radiusX)**2+(lz/zone.radiusZ)**2>1)water=0;
@@ -1445,7 +1529,7 @@ export class WorldView {
       const hit=generated.queryWall(x,y,z,dx,dz,reach);
       return hit?{pointX:hit.point.x,pointY:hit.point.y,pointZ:hit.point.z,distance:hit.distance,
         normalX:hit.normal.x,normalY:hit.normal.y,normalZ:hit.normal.z,
-        rockId:hit.rockId,climbable:hit.climbable}:null;
+        rockId:hit.rockId,climbable:hit.climbable,rockTopY:hit.topY}:null;
     };
     const generatedTop:TraversalWorld['solidTop']=(x,z,origin,max,id)=>{
       const hit=generated.querySolidTop(x,z,origin,max,id);
@@ -1486,13 +1570,16 @@ export class WorldView {
     };
     const wallHeight=(x:number,z:number)=>nearTerrainHeightAt(x,z,gridHeight);
     const routeDeck=(x:number,z:number)=>isMainland?
-      bridgeSurfaceAt(this.mountainPasses.bridges,x,z,feetY+2):null;
-    const trailDeck=(x:number,z:number)=>isMainland?
-      mountainTrailSurfaceAt(this.mountainPasses.trails,x,z,feetY+2):null;
-    const height=(x:number,z:number)=>isMainland?
-      routeDeck(x,z)?.height??trailDeck(x,z)?.height??(this.geographicWorld?null:bridgeDeckAt(x,z))??wallHeight(x,z):this.y(zone,x,z);
+      bridgeSurfaceAt(this.mountainPasses.structuralRoutes,x,z,feetY+2,true):null;
+    const height=(x:number,z:number)=>{
+      if(!isMainland)return this.y(zone,x,z);
+      const timber=this.village.footbridgeHeight(x,z);
+      if(timber!==null&&feetY>=timber-.6)return timber;
+      return routeDeck(x,z)?.height??wallHeight(x,z);
+    };
     return {
       // Prefab steps use source metres, calibrated to Santi's 1.40 m height.
+      navigationReady:(x,z)=>!this.geographicWorld||!isMainland||this.mainland.canTraverse(x,z),
       stepHeightAt:(x,z)=>isMainland&&this.village.entryStepHeightAt(x,z)!==null?this.village.entryStepHeightAt(x,z)!:
         isMainland&&(inBrisaliaFootprint(x-(this.geographicWorld?.town.x??0),
         z-(this.geographicWorld?.town.z??0),2)||!!this.geographicWorld&&inNacarPalaceFootprint(x,z,2))?
@@ -1500,9 +1587,17 @@ export class WorldView {
       waterLevel:(x,z)=>isMainland?(this.geographicWorld?waterSurfaceAt(x,z)?.level??
         (wallHeight(x,z)<this.geographicWorld.seaLevel?this.geographicWorld.seaLevel:null):lagoonWaterAt(x,z)?.level??null):null,
       ground:(x,z,originY,maxDistance,footRadius)=>{
-        const terrainY=height(x,z);
-        const newDeck=routeDeck(x,z)??trailDeck(x,z);
-        const deck=newDeck?.height??(isMainland&&!this.geographicWorld?bridgeDeckAt(x,z):null);
+        const newDeck=routeDeck(x,z);
+        const deck=newDeck?.height??null;
+        const terrainY=deck??(isMainland?wallHeight(x,z):this.y(zone,x,z));
+        // A hoof or foot can straddle the seam between two planks. Use the
+        // shared deck profile for support at those seams as well as on the wood.
+        const timber=isMainland?this.village.footbridgeHeight(x,z):null;
+        let timberHit:GroundHit|null=null;
+        if(timber!==null&&timber<=originY+.001&&timber>=originY-maxDistance-.001){
+          const before=this.village.footbridgeHeight(x-.25,z)??timber,after=this.village.footbridgeHeight(x+.25,z)??timber;
+          timberHit={height:timber,normalY:1/Math.hypot(1,(after-before)/.5),surface:'wood'};
+        }
         const d=.55;
         const surface=isMainland&&deck===null?nearTerrainSurfaceAt(x,z,gridHeight):null;
         const slope=deck!==null?newDeck?.normalY??1:surface?1/Math.hypot(1,surface.slopeX,surface.slopeZ):
@@ -1518,8 +1613,8 @@ export class WorldView {
           {height:builtY,normalY:1,surface:'paved' as const}:null;
         const village=isMainland?this.village.ground(x,z,originY,maxDistance):null;
         const palace=isMainland?this.brisaliaPalace?.collision.ground(x,z,originY,maxDistance):null;
-        const surfaces=[palace?{...palace,surface:'paved' as const}:null,terrain,root?{...root,surface:'wood' as const}:null,built,
-          village?{...village,surface:'paved' as const}:null,...[rock,generatedRock].map(hit=>hit?
+        const surfaces=[palace?{...palace,surface:'paved' as const}:null,terrain,timberHit,root?{...root,surface:'wood' as const}:null,built,
+          village?{...village,surface:village.rockId.startsWith('building:mobiliario/pasarela/')?'wood' as const:'paved' as const}:null,...[rock,generatedRock].map(hit=>hit?
           {height:hit.height,normalY:hit.normal.y,rockId:hit.rockId,surface:'stone' as const}:null)]
           .filter((hit):hit is NonNullable<typeof hit>=>hit!==null);
         return surfaces.reduce<typeof terrain>((highest,hit)=>
@@ -1534,20 +1629,20 @@ export class WorldView {
         return hit?{height:hit.height,normalX:hit.normal.x,normalZ:hit.normal.z,
           rockId:hit.rockId,centerX:hit.centerX,centerZ:hit.centerZ}:null;
       },
-      wall:(x,y,z,dx,dz,reach)=>{
+      wall:(x,y,z,dx,dz,reach,walkableTerrainNormalY)=>{
         if(!isMainland)return null;
         const hit=this.props.queryRockWall(x,y,z,dx,dz,reach);
         const tree=this.vegetation.queryTreeWall(x,y,z,dx,dz,reach);
         const terrain=terrainWallAt(wallHeight,x,y,z,dx,dz,reach);
         const rock=hit?{pointX:hit.point.x,pointY:hit.point.y,pointZ:hit.point.z,
           distance:hit.distance,normalX:hit.normal.x,normalY:hit.normal.y,
-          normalZ:hit.normal.z,rockId:hit.rockId,climbable:hit.climbable}:null;
+          normalZ:hit.normal.z,rockId:hit.rockId,climbable:hit.climbable,rockTopY:hit.topY}:null;
         const trunk=tree?{
           pointX:tree.point.x,pointY:tree.point.y,pointZ:tree.point.z,
           distance:tree.distance,normalX:tree.normal.x,normalY:tree.normal.y,
           normalZ:tree.normal.z,rockId:tree.id,climbable:false
         }:null;
-        let nearest=terrain;
+        let nearest=terrain&&terrain.normalY<(walkableTerrainNormalY??Infinity)?terrain:null;
         for(const wall of [rock,trunk,generatedWall(x,y,z,dx,dz,reach),this.village.wall(x,y,z,dx,dz,reach),this.brisaliaPalace?.collision.wall(x,y,z,dx,dz,reach)])
           if(wall&&(!nearest||wall.distance<nearest.distance))nearest=wall;
         return nearest;
@@ -1564,6 +1659,7 @@ export class WorldView {
         const oldDeck=routeDeck(fromX,fromZ),nextDeck=routeDeck(nextX,nextZ);
         if(oldDeck&&!nextDeck&&feetY<oldDeck.height+1.8&&
           bridgeRailBlocks(oldDeck.route,nextX,nextZ))return false;
+        if(nextDeck?.solidApproach&&nextDeck.height>feetY+TRAVERSAL.stepHeight)return false;
         if(nextDeck&&feetY>=nextDeck.height-2)return true;
         const elevated=feetY>height(fromX,fromZ)+4;
         const coastalRock=isMainland&&elevated&&!isLand(nextX,nextZ)
@@ -1679,15 +1775,19 @@ export class WorldView {
     // Testing a power/level must not force a weapon over the HUD selection.
     if(this.store.state.inventory.sword>0)
       this.santi?.prepareSword(this.abilities.visualSwordLevel as 1|2|3|4);
-    this.santi?.setSwordLevel(this.abilities.equippedSwordLevel);
+    this.santi?.setSwordLevel(this.fauna.riding?0:this.abilities.equippedSwordLevel);
     const dustPaused=!this.abilityFocus||document.hidden||this.blocked()||this.geographyLoading||
       !!this.geographyFailure||this.igneousTransition;
     if(dustPaused&&!this.sprintDustPaused)this.resetMovementEffects();
     this.sprintDustPaused=dustPaused;
+    if(dustPaused)this.updateBarkSignal(false);
     if(this.geographyLoading||this.geographyFailure)this.birds.update(0,{
       focus:this.traversal.position,threats:[],night:0,rain:0,active:false,paused:true});
     this.abilities.update(dt,!this.abilityFocus||document.hidden||this.blocked()||this.geographyLoading||this.igneousTransition);
-    if(this.geographyLoading||this.geographyFailure)return;
+    if(this.geographyLoading||this.geographyFailure){
+      this.speedMotionBlur.update(dt,false);
+      return;
+    }
     this.lagoon.restoreAtmosphere();
     this.volcanicCave.restoreAtmosphere();
     this.climate.setSheltered(this.insideUnderground);
@@ -1715,16 +1815,21 @@ export class WorldView {
     const direction=cameraRelativeMovement({x:forwardX,z:forwardZ},horizontal,vertical);
     const running=controls&&this.pressed.has('shift');
     const sprinting=running&&this.sprintTap.active;
-    const streamSpeed=sprinting?27:running?19:11;
-    const velocityX=direction.x*streamSpeed,velocityZ=direction.z*streamSpeed;
+    const riding=this.fauna.riding;
+    const streamSpeed=riding?this.fauna.travelSpeed(vertical,running,sprinting):sprinting?27:running?19:11;
+    const velocityX=(riding?Math.sin(this.fauna.yaw):direction.x)*streamSpeed;
+    const velocityZ=(riding?Math.cos(this.fauna.yaw):direction.z)*streamSpeed;
     if(this.geographicWorld&&zone.id==='brisalia'&&!this.insideUnderground){
       const p=this.traversal.position;
       this.geographyPrefetch?.update(p.x,p.z,velocityX,velocityZ);
       // Only absent local collision data requires waiting. Missing distant
       // sectors no longer pause movement, animation, or the streaming queue.
-      if(!this.geographicWorld.isReady([p.x-12,p.z-12,p.x+12,p.z+12]))return;
+      if(!this.geographicWorld.isReady([p.x-12,p.z-12,p.x+12,p.z+12])){
+        this.speedMotionBlur.update(dt,false);
+        return;
+      }
     }
-    this.santi?.prepareCombat(this.store.state.equippedItem??'unarmed',controls);
+    this.santi?.prepareCombat(this.store.state.equippedItem??'unarmed',controls&&!riding);
     const combat=this.santi?.combatState;
     this.traversal.setAttackHold(Math.max(combat?.remainingSeconds??0,this.abilities.manager.holdSeconds));
     if(combat&&combat.serial!==this.attackSerial){
@@ -1748,12 +1853,22 @@ export class WorldView {
       const p=this.traversal.position,recovery=this.village.entryRecoveryAt(p.x,p.y,p.z);
       if(recovery!==null)this.traversal.teleport(p.x,recovery,p.z);
     }
-    const walking=this.traversal.step(dt,{
+    const contactWorld=this.traversalWorld(zone);
+    const outdoorMainland=zone.id==='brisalia'&&!this.insideUnderground&&!this.floating?.id;
+    const horseMessage=this.fauna.update(dustPaused?0:dt,outdoorMainland,this.traversal.position,contactWorld,this.dogo??undefined);
+    if(horseMessage)this.callbacks.notify(horseMessage);
+    let galloping=false;
+    if(riding&&this.fauna.riding){
+      galloping=this.fauna.step(controls?dt:0,horizontal,vertical,running,sprinting,contactWorld,jumpPressed)==='Galope';
+      const p=this.fauna.riderGround;this.traversal.teleport(p.x,p.y,p.z);
+      this.player.rotation.y=this.fauna.riderYaw;
+    }
+    const walking=!riding&&this.traversal.step(dt,{
       moveX:direction.x,moveZ:direction.z,forwardX,forwardZ,
       horizontal,vertical,run:running,sprint:sprinting,
       jumpPressed,airKickPressed,
       swimVertical:controls&&this.pressed.has('control')?-1:0
-    },this.traversalWorld(zone));
+    },this.fauna.walkerWorld(contactWorld));
     this.jumpRequested=false;this.airKickRequested=false;
     if(this.mountainPasses.inside){
       const p=this.traversal.position,s=tunnelSurfaceAt(p.x,p.z);
@@ -1765,7 +1880,7 @@ export class WorldView {
       if(ceiling!==null)this.traversal.constrainCeiling(ceiling);
     }
     let {x:localX,y:localY,z:localZ}=this.traversal.position;
-    if(zone.id==='brisalia'&&!this.insideUnderground&&this.traversal.mode==='grounded'&&!this.traversal.supportRockId){
+    if(!riding&&zone.id==='brisalia'&&!this.insideUnderground&&this.traversal.mode==='grounded'&&!this.traversal.supportRockId){
       const exit=this.exitEmbeddedGeology(localX,localY,localZ);
       if(exit){
         this.resetMovementEffects();this.traversal.teleport(exit.x,exit.y,exit.z);
@@ -1777,6 +1892,7 @@ export class WorldView {
     if(!this.volcanicCave.inside)this.wayfinding.update(climateFrame.night,this.player.position,dt);
     this.brisaliaPalace?.update(dt,this.player.position,climateFrame.night);
     this.village.lanterns.update(this.volcanicCave.inside?0:climateFrame.night,this.player.position,this.player,dt);
+    this.village.riverFish?.update(dt,this.player.position);
     this.village.fountain.update(dt,this.player.position,climateFrame.dayLight,
       zone.id==='brisalia'&&!this.insideUnderground,dustPaused);
     this.telemetry?.mark('ambiente');
@@ -1785,7 +1901,7 @@ export class WorldView {
       this.vegetation.setColliderFocus(localX,localZ);
     }
     const slopeSlide=this.traversal.slopeSlideDirection;
-    if(slopeSlide||!actionDriven&&!this.traversal.airKickActive){
+    if(!riding&&(slopeSlide||!actionDriven&&!this.traversal.airKickActive)){
       const groundTravel=this.traversal.groundTravelVelocity;
       const movementIntent=Math.hypot(direction.x,direction.z)>1e-5;
       const groundFacing=groundTravel.speed>1e-5
@@ -1802,7 +1918,7 @@ export class WorldView {
         }else this.player.rotation.y=yaw;
       }
     }
-    if(!this.insideUnderground&&this.traversal.mode==='grounded'&&!this.traversal.supportRockId&&
+    if(!this.fauna.airborne&&!this.insideUnderground&&this.traversal.mode==='grounded'&&!this.traversal.supportRockId&&
       (zone.id!=='brisalia'||!GEOLOGY_FORMATIONS.some(formation=>{
         const local=geologyLocal(formation,localX,localZ);
         return Math.abs(local.along)<formation.length*.5+8&&
@@ -1812,14 +1928,20 @@ export class WorldView {
     const doubleJumpStarted=(jumpPressed||airKickPressed)&&jumpsBeforeStep===1&&
       this.traversal.jumpCount===2;
     this.telemetry?.mark('movimiento');
+    const dogWorld=this.traversalWorld(zone,this.dogo?.follow.visible?this.dogo.follow.position.y:localY);
     this.dogo?.update(dt,{
       x:localX,y:localY,z:localZ,heading:this.player.rotation.y,
+      mountedSpeed:this.fauna.seatWeight===1?this.fauna.travelSpeed(vertical,running,sprinting):undefined,
+      swimming:this.traversal.mode==='swimming',
       supported:this.traversal.mode==='grounded'||this.traversal.mode==='swimming',
-      context:`${zone.id}:${this.floating?.id??''}:${this.lagoon.inside}:${this.mountainPasses.inside}:${this.volcanicCave.inside}:${this.volcanicCave.inside?this.volcanicCave.realm.checkpointId:''}`
-    },this.traversalWorld(zone,this.dogo.follow.visible?this.dogo.follow.position.y:localY),zone.offset);
+      context:`${zone.id}:${this.floating?.id??''}:${this.lagoon.inside}:${this.mountainPasses.inside}:${this.volcanicCave.inside}`
+    },this.fauna.walkerWorld(dogWorld,true),zone.offset,
+      !dustPaused&&!this.placement&&!this.insideUnderground&&!this.floating?.id?this.sniffResource:undefined,dogWorld);
     this.telemetry?.mark('companero');
     const dog=this.dogo?.follow;
-    this.characterShadows.update(this.player.position,dog?.visible?this.dogo!.root.position:undefined,!this.insideUnderground);
+    this.updateBarkSignal(!dustPaused);
+    this.characterShadows.update(this.player.position,dog?.visible?this.dogo!.root.position:undefined,
+      !this.insideUnderground,outdoorMainland?this.shadowTerrainHeight:undefined);
     this.grass.setCompanionContact(dog?.position.x??0,dog?.position.z??0,
       !!dog?.visible&&!this.floating?.id&&!this.insideUnderground&&zone.id==='brisalia');
     if(doubleJumpStarted)this.speedMotionBlur.triggerDoubleJump();
@@ -1831,20 +1953,32 @@ export class WorldView {
     const sprintVisual=sprinting&&walking&&
       this.traversal.mode==='grounded'&&!actionDriven&&
       Math.hypot(direction.x,direction.z)>1e-5;
-    this.speedMotionBlur.update(dt,sprintVisual);
+    this.speedMotionBlur.update(dt,galloping?'gallop':sprintVisual);
     if(!dustPaused)this.sprintDust.update({dt,position:this.player.position,sprinting:sprintVisual,
       grounded:this.traversal.mode==='grounded'});
     const sprintDistance=sprintVisual?THIRD_PERSON_CAMERA.sprintDistance:0;
     this.sprintCameraOffset+=(sprintDistance-this.sprintCameraOffset)*
       Math.min(1,dt*(sprintVisual?4:5));
-    const contactWorld=this.traversalWorld(zone);
+    const encounterPaused = dustPaused || !!this.placement || !!this.assetPlacement?.capturesControls;
+    if(!encounterPaused){
+      this.store.advanceAdventure(dt);
+      this.hurtGrace=Math.max(0,this.hurtGrace-dt);
+    }
+    this.lagoonMonster?.update(dt,this.player.position,outdoorMainland,encounterPaused,contactWorld);
+    this.skeletons?.update(dt,this.player.position,outdoorMainland,encounterPaused,contactWorld);
+    if(this.geographyLoading)return;
+    if (combat && combat.progress >= .35 && this.traversal.mode === 'grounded' && controls) {
+      const damage = this.store.state.equippedItem === 'sword' ? PROVISIONAL_SWORD_DAMAGE : 8;
+      this.lagoonMonster?.strike(combat.serial, this.player.position, this.player.rotation.y, damage);
+      this.skeletons?.strike(combat.serial,this.player.position,this.player.rotation.y,damage,contactWorld);
+    }
     const descending=this.traversal.mode==='airborne'&&localY<feetBeforeStep-.001;
     const landingGround=descending?contactWorld.ground(localX,localZ,localY+.1,1.6,
       TRAVERSAL.playerRadius*.55):null;
     const landing=this.santi?.update(dt,{
-      mode:this.traversal.mode,moving:walking,
-      movementIntent:Math.hypot(direction.x,direction.z)>1e-5,
-      run:running,sprint:sprinting,
+      mode:this.traversal.mode,moving:walking||this.fauna.approaching,
+      movementIntent:this.fauna.approaching||!riding&&Math.hypot(direction.x,direction.z)>1e-5,
+      run:!riding&&running,sprint:!riding&&sprinting,
       groundGrade:this.traversal.groundGrade,
       swimPitch:this.traversal.swimPitch,
       sliding:slopeSlide!==null,
@@ -1854,13 +1988,15 @@ export class WorldView {
       climbSide:this.traversal.climbMotion.side,
       climbContact:this.traversal.climbContact,
       mantleProgress:this.traversal.mantleProgress,
-      backward:vertical<0&&horizontal===0,
+      backward:!riding&&vertical<0&&horizontal===0,
       feetY:localY,
       takeoffY:feetBeforeStep,
       jumpStarted:groundedBeforeStep&&jumpPressed&&this.traversal.mode==='airborne',
       doubleJumpStarted,airKickStarted:doubleJumpStarted&&airKickPressed
     });
-    this.santi?.updateGroundContact(dt,this.traversal.mode==='grounded',contactWorld,zone.offset);
+    this.santi?.setRiderSeat(this.fauna.seat,this.fauna.seatWeight,this.fauna.mountSide,
+      this.fauna.riderJumpWeight,this.fauna.riderFooting,this.fauna.riderMotion);
+    this.santi?.updateGroundContact(dt,!riding&&this.traversal.mode==='grounded',contactWorld,zone.offset);
     if(landing?.kind==='standing')
       this.beginDirectedMotion('landingHold',0,landing.duration-dt);
     else if(landing?.kind==='highFallRoll')
@@ -1872,13 +2008,19 @@ export class WorldView {
       this.playerBody.rotation.z=this.traversal.mode==='climbing'?.08:0;
     }
     const swimming=this.traversal.mode==='swimming';
-    const focusHeight=swimming?1.25:THIRD_PERSON_CAMERA.targetHeight;
+    this.cameraSubmersion=swimming?Math.max(0,Math.min(1,this.cameraSubmersion+
+      (this.traversal.swimSubmerged?1:-1)*dt*3)):0;
+    const focusHeight=swimming?THIRD_PERSON_CAMERA.swimTargetHeight:THIRD_PERSON_CAMERA.targetHeight+2.3*this.fauna.seatWeight;
     const target=Vector3.Lerp(this.camera.getTarget(),
       this.player.position.add(new Vector3(0,focusHeight,0)),
       Math.min(1,(swimming?12:7.5)*dt));
     // Do not leave the pivot above the swimmer while descending.
     target.y=swimming?this.player.position.y+focusHeight:
       Math.max(target.y,this.player.position.y+focusHeight);
+    if(swimming){
+      // On a steep bank even a small lag puts the pivot inside the lake bed.
+      target.x=this.player.position.x;target.z=this.player.position.z;
+    }
     this.camera.setTarget(target,false,false,true);
     this.telemetry?.mark('personaje');
     if(!this.insideUnderground)this.ocean?.update(dt,this.player.position);
@@ -1890,9 +2032,10 @@ export class WorldView {
       this.dogo?[this.player,this.dogo.root]:[this.player],this.traversal.mode==='grounded',climateFrame.dayLight);
     if(this.volcanicCave.inside)this.store.setIgneousCheckpoint(this.volcanicCave.realm.checkpointId);
     if(caveRecovery){
+      if(this.dogo)this.dogo.follow.visible=false;
       this.resetMovementEffects();this.traversal.teleport(caveRecovery.x,caveRecovery.y,caveRecovery.z);this.player.position.copyFrom(caveRecovery);
       this.camera.setTarget(caveRecovery.add(new Vector3(0,THIRD_PERSON_CAMERA.targetHeight,0)),false,false,true);
-      this.callbacks.notify('Volviste a la última cornisa segura.');
+      this.callbacks.notify(this.volcanicCave.inside?'Volviste a la última cornisa segura.':'Volviste al borde del cráter.');
     }
     this.waterContactTimer-=dt;
     if(this.waterContactTimer<=0){
@@ -1901,13 +2044,17 @@ export class WorldView {
         ?this.props.waterContacts(localX,localZ,(x,z)=>waterSurfaceAt(x,z)?.level??null):[]);
     }
     this.telemetry?.mark('dinamica');
+    // A sprint can cross the entire habitat radius in a few seconds. Reserve
+    // a small discovery slice every frame and charge it to scenery streaming.
+    const habitatStart=performance.now();
     this.birds.update(dt,{
       focus:{x:localX,y:localY,z:localZ},
       threats:[{x:localX,y:localY+1,z:localZ},...(this.dogo?.follow.visible?[this.dogo.root.position]:[])],
       night:climateFrame.night,rain:climateFrame.weatherMix.rain,
       active:zone.id==='brisalia'&&!this.insideUnderground&&!this.floating?.id,
       paused:dustPaused
-    });
+    },1);
+    const birdWorkMs=performance.now()-habitatStart;
     this.telemetry?.mark('aves');
     if(zone.id==='brisalia'&&!this.insideUnderground){
       // Terrain gets a slice EVERY frame, ahead of optional scenery. Rotating
@@ -1917,8 +2064,10 @@ export class WorldView {
       this.authoredWater.update(dt);
       this.geography.update(dt,0);
       this.telemetry?.mark('agua');
+      // Allow up to 5 ms across habitat, terrain and scenery. Reserve up to
+      // 3 ms for terrain so consecutive sprint frames keep forward coverage.
       const streamingStart=performance.now();
-      this.streamMainland(localX,localZ,3,velocityX,velocityZ);
+      this.streamMainland(localX,localZ,Math.min(3,Math.max(1.5,4-birdWorkMs)),velocityX,velocityZ);
       this.telemetry?.mark('terreno');
       const remaining=(deadline:number)=>Math.max(0,deadline-performance.now());
       this.streamingWork.run([
@@ -1927,14 +2076,15 @@ export class WorldView {
         ()=>{this.props.update(0);this.telemetry?.mark('props');},
         ()=>{this.authoredAssets.update(localX,localZ);this.telemetry?.mark('assets');},
         deadline=>{this.geography.update(0,remaining(deadline));this.telemetry?.mark('agua');}
-      ],Math.max(0,4-(performance.now()-streamingStart)));
+      ],Math.max(0,5-birdWorkMs-(performance.now()-streamingStart)));
       this.landscapeDebug?.update(dt,localX,localZ);
     }
     this.exploreTimer+=dt;
     this.saveTimer+=dt;
     if(this.exploreTimer>0.26){this.sendLocation();this.exploreTimer=0;}
-    if(this.saveTimer>4 && walking&&!this.insideUnderground){
-      this.store.setPlayerPosition(zone.id,this.lastSafePosition.x,this.lastSafePosition.z,this.floating?.id??undefined);this.saveTimer=0;
+    if((this.saveTimer>4&&(walking||riding)||riding&&!this.fauna.riding)&&!this.insideUnderground){
+      this.store.setPlayerPosition(zone.id,this.lastSafePosition.x,this.lastSafePosition.z,
+        this.floating?.id??undefined,riding?this.fauna.parkingPlace:undefined);this.saveTimer=0;
     }
     this.findNearest();
     if(this.placement)this.refreshPreview();
@@ -1942,6 +2092,9 @@ export class WorldView {
   }
 
   private updateCameraOcclusion(dt:number,zone:IslandInfo):void{
+    const lastLift=this.shoreLift;
+    this.camera.beta=Math.min(THIRD_PERSON_CAMERA.maxBeta,this.camera.beta+lastLift);
+    this.shoreLift=0;
     const zoomChange=this.camera.radius-this.cameraAppliedRadius;
     if(Math.abs(zoomChange)>.001)this.cameraPreferredRadius=Math.max(THIRD_PERSON_CAMERA.minDistance,
       Math.min(THIRD_PERSON_CAMERA.maxDistance,this.cameraPreferredRadius+zoomChange));
@@ -1952,17 +2105,27 @@ export class WorldView {
       const hit=this.volcanicCave.cameraObstruction(t,t.add(d.scale(preferred)));
       const safe=hit===null?preferred:Math.max(.25,hit-.7);
       this.camera.radius=cameraRadiusAfterCollision(this.camera.radius,safe,dt);
-      this.hidePlayerForCloseCamera(this.camera.radius<1.6);
       this.cameraAppliedRadius=this.camera.radius;return;
     }
-    this.hidePlayerForCloseCamera(false);
     const swimming=this.traversal.mode==='swimming';
+    this.shoreFollowSeconds = swimming ? .9 : Math.max(0, this.shoreFollowSeconds - dt);
     let preferred=this.cameraPreferredRadius;
+    let minOrbitBeta:number=THIRD_PERSON_CAMERA.minBeta;
     if(swimming){
-      const p=this.player.position,water=this.lagoon.inside?GROTTO_WATER:this.geographicWorld?
-        waterSurfaceAt(p.x,p.z)?.level??this.geographicWorld.seaLevel:lagoonWaterAt(p.x,p.z)?.level??null;
-      const orbit=swimmingCameraOrbit(this.camera.getTarget().y,water,this.camera.beta,preferred);
+      const p=this.player.position;
+      const surface=this.lagoon.inside?null:waterSurfaceAt(p.x,p.z);
+      const water=this.lagoon.inside?GROTTO_WATER:surface?.level??this.geographicWorld?.seaLevel??lagoonWaterAt(p.x,p.z)?.level??null;
+      const reach=Math.min(preferred,8);
+      const ahead=surface&&(surface.kind==='river'||surface.kind==='stream')?waterSurfaceAt(
+        p.x+Math.cos(this.camera.alpha)*reach,p.z+Math.sin(this.camera.alpha)*reach):null;
+      const slope=ahead&&water!==null?(ahead.level-water)/reach:0;
+      const orbit=swimmingCameraOrbit(p.y+THIRD_PERSON_CAMERA.swimTargetHeight,water,this.camera.beta,preferred,this.cameraSubmersion,slope);
       preferred=orbit.radius;this.camera.beta=orbit.beta;
+      minOrbitBeta=orbit.minBeta;
+      const target=this.camera.getTarget();
+      if(target.y!==orbit.targetY){
+        target.y=orbit.targetY;this.camera.setTarget(target,false,false,true);
+      }
     }
     if(this.lagoon.inside){
       const t=this.camera.getTarget(),a=this.camera.alpha,b=this.camera.beta;
@@ -1986,7 +2149,7 @@ export class WorldView {
     }
     const {alpha,beta}=this.camera;
     const radius=Math.min(THIRD_PERSON_CAMERA.maxDistance,
-      (swimming?preferred:this.cameraPreferredRadius)+this.sprintCameraOffset);
+      swimming?preferred:this.cameraPreferredRadius+this.sprintCameraOffset);
     const direction=new Vector3(Math.cos(alpha)*Math.sin(beta),Math.cos(beta),
       Math.sin(alpha)*Math.sin(beta));
     const target=this.camera.getTarget();
@@ -2002,9 +2165,16 @@ export class WorldView {
         })
         :this.y(zone,localX,localZ);
       return Math.max(terrain,this.traversal.mode==='swimming'?-Infinity:MAINLAND.waterLevel,zone.id==='brisalia'
-        ?bridgeDeckAt(localX,localZ)??-Infinity:-Infinity);
+        ?bridgeSurfaceAt(this.mountainPasses.structuralRoutes,localX,localZ,target.y+1)?.height??-Infinity:-Infinity);
     };
-    let terrainView=swimming?{targetY:target.y,maxRadius:radius}:
+    const shore = this.shoreFollowSeconds > 0 || lastLift > .004;
+    const bank=shore ? bankCameraOrbit(target,alpha,beta,radius,minOrbitBeta,lastLift,dt,groundAt) : null;
+    if(bank){
+      this.shoreLift=bank.lift;
+      this.camera.beta=bank.beta;
+      direction.set(Math.cos(alpha)*Math.sin(bank.beta),Math.cos(bank.beta),Math.sin(alpha)*Math.sin(bank.beta));
+    }
+    let terrainView=bank?{targetY:target.y,maxRadius:bank.maxRadius}:
       cameraTerrainView(target,direction,radius,groundAt,
         this.player.position.y+THIRD_PERSON_CAMERA.targetHeight);
     const focusY=this.player.position.y+THIRD_PERSON_CAMERA.targetHeight;
@@ -2016,14 +2186,6 @@ export class WorldView {
         const cap=Math.max(focusY,focusY+ceiling-.35);
         terrainView=cameraTerrainView({x:target.x,y:Math.min(target.y,cap),z:target.z},
           direction,radius,groundAt,focusY,cap);
-      }
-    }
-    if(swimming){
-      // Shorten the orbit at the bank/bed; raising the target would lose the diver.
-      for(let r=CAMERA_TERRAIN.minRadius;r<=radius;r+=.3){
-        if(target.y+direction.y*r<groundAt(target.x+direction.x*r,target.z+direction.z*r)+.5){
-          terrainView.maxRadius=Math.max(CAMERA_TERRAIN.minRadius,r-.3);break;
-        }
       }
     }
     if(Math.abs(terrainView.targetY-target.y)>.001){
@@ -2038,6 +2200,58 @@ export class WorldView {
     this.cameraAppliedRadius=this.camera.radius;
   }
 
+  private readonly sniffResource:DogoNose=(dog,seen)=>{
+    const zone=this.zones.get(this.store.state.zone)!;
+    const world=this.traversalWorld(zone,dog.y);
+    let best=DOG_SCENT_RADIUS,found:DogoFind|null=null;
+    const detectable=(id:string,x:number,y:number,z:number)=>{
+      const d=Math.hypot(x-dog.x,z-dog.z);
+      if(d>=best||seen.has(id)||Math.abs(y-dog.y)>2.4)return false;
+      const hit=d>1?world.wall(dog.x,dog.y+.85,dog.z,(x-dog.x)/d,(z-dog.z)/d,d):null;
+      return !hit||hit.distance>=d-1;
+    };
+    for(const n of zone.nodes){
+      if(n.type!=='resource'||!n.enabled||!n.visual.isEnabled())continue;
+      const {x,z}=n.localPosition,y=n.visual.getAbsolutePosition().y;
+      if(!detectable(n.id,x,y,z))continue;
+      found={id:n.id,label:n.label,x,y,z,available:()=>n.enabled&&n.visual.isEnabled()};
+      best=Math.hypot(x-dog.x,z-dog.z);
+    }
+    const c=zone.id==='brisalia'?this.props.nearestResource(dog.x,dog.z,best,detectable):null;
+    return c?{id:c.id,label:c.label,x:c.x,y:c.visual.getAbsolutePosition().y,z:c.z,
+      available:()=>!c.visual.isDisposed()&&c.visual.isEnabled()&&this.store.resourceReadyAt(c.id)<=Date.now()}:found;
+  };
+
+  private updateBarkSignal(active:boolean):void{
+    const dog=this.dogo;
+    if(!active||!dog?.follow.visible||dog.barkTime<=0){
+      if(dog)this.seenBark=dog.barkCount;
+      if(this.showingBark)this.callbacks.onDogoSignal?.(null);
+      this.showingBark=false;return;
+    }
+    const head=dog.root.position.add(new Vector3(0,1.7,0));
+    const find=dog.discovery.current,offset=this.zones.get(this.store.state.zone)!.offset;
+    const marker=find?new Vector3(find.x+offset.x,find.y+1.2,find.z+offset.z):head;
+    const view=Vector3.TransformCoordinates(marker,this.camera.getViewMatrix());
+    const ndc=Vector3.TransformCoordinates(view,this.camera.getProjectionMatrix());
+    const distance=Vector3.Distance(this.player.position,dog.root.position);
+    if(this.seenBark!==dog.barkCount){
+      const source=find?Vector3.TransformCoordinates(head,this.camera.getViewMatrix()):view;
+      this.barkSound.play(distance,source.x/Math.max(1,Math.hypot(source.x,source.z)));
+      this.seenBark=dog.barkCount;
+    }
+    let x=ndc.x,y=-ndc.y,direction:number|null=null;
+    if(view.z<.1||Math.abs(x)>.84||Math.abs(y)>.72){
+      if(view.z<.1){const depth=Math.max(.1,Math.hypot(view.x,view.z));x=view.x/depth;y=Math.max(.12,-view.z/depth);}
+      const edge=Math.max(Math.abs(x)/.84,Math.abs(y)/.72,.001);
+      x/=edge;y/=edge;
+      direction=Math.atan2(y*this.engine.getRenderHeight(),x*this.engine.getRenderWidth())*180/Math.PI;
+    }
+    const markerDistance=find?Math.hypot(marker.x-this.player.position.x,find.y-this.player.position.y,marker.z-this.player.position.z):distance;
+    this.callbacks.onDogoSignal?.({x:50+50*x,y:50+50*y,direction,distance:Math.round(markerDistance/BRISALIA_SCALE),find:find?.label});
+    this.showingBark=true;
+  }
+
   private outdoorCameraObstruction(from:Vector3,to:Vector3):number|null{
     let nearest:number|null=null;
     for(const hit of [this.props.queryCameraObstruction(from,to),this.village.cameraObstruction(from,to),this.brisaliaPalace?.collision.cameraObstruction(from,to)??null,
@@ -2046,20 +2260,44 @@ export class WorldView {
     return nearest;
   }
 
-  private hidePlayerForCloseCamera(hide:boolean):void{
-    if(hide){
-      for(const mesh of this.player.getChildMeshes()){
-        if(!this.closeCameraMeshes.has(mesh))this.closeCameraMeshes.set(mesh,mesh.isVisible);
-        mesh.isVisible=false;
-      }
-    }else if(this.closeCameraMeshes.size){
-      for(const [mesh,visible] of this.closeCameraMeshes)if(!mesh.isDisposed())mesh.isVisible=visible;
-      this.closeCameraMeshes.clear();
+  private updateCameraBodyVisibility():void{
+    const swimming=this.traversal.mode==='swimming';
+    this.guardCameraBody(this.player,swimming?1.25:1.9+2.3*this.fauna.seatWeight,swimming?2.9:1.6,swimming?1.05:2.15);
+    this.guardCameraBody(this.fauna.horseRoot,2.6,2.1,2.7);
+    if(this.dogo)this.guardCameraBody(this.dogo.root,.68,1.65,1.05);
+    if(this.lagoonMonster)this.guardCameraBody(this.lagoonMonster.root,3.2,2.55,3.85);
+  }
+
+  /** Never render the inside of a skinned body when the near plane crosses it.
+   * Keep gameplay, animation and equipment visibility running during the overlap. */
+  private guardCameraBody(root:TransformNode,centerY:number,radius:number,halfHeight:number):void{
+    const eye=this.camera.position,p=root.position,hidden=this.cameraHiddenBodies.get(root);
+    const margin = hidden ? .25 : 0;
+    const dx=eye.x-p.x,dz=eye.z-p.z,dy=eye.y-(p.y+centerY);
+    const inside=root.isEnabled() && (dx*dx+dz*dz)/(radius+margin)**2+dy*dy/(halfHeight+margin)**2<1;
+    if(inside&&!hidden){
+      const masks=new Map<AbstractMesh,number>();
+      for(const mesh of root.getChildMeshes()){masks.set(mesh,mesh.layerMask);mesh.layerMask=0;}
+      this.cameraHiddenBodies.set(root,masks);
+    }else if(!inside&&hidden){
+      for(const [mesh,mask] of hidden)if(!mesh.isDisposed())mesh.layerMask=mask;
+      this.cameraHiddenBodies.delete(root);
     }
   }
 
   private findNearest(): void {
     const zone = this.zones.get(this.store.state.zone)!;
+    if(this.canUseHorse()){
+      const label=this.fauna.hint;this.interactTarget=null;
+      if(label!==this.previousHint){this.previousHint=label;this.callbacks.hint(label);}return;
+    }
+    const treasure=zone.id==='brisalia'&&!this.insideUnderground&&!this.floating?.id&&this.traversal.canInteract?
+      this.skeletons?.treasureHint(this.player.position):null;
+    if(treasure){
+      this.interactTarget=null;
+      if(treasure!==this.previousHint){this.previousHint=treasure;this.callbacks.hint(treasure);}
+      return;
+    }
     const playerLocal = this.player.position.subtract(zone.offset);
     const caveAction=zone.id==='brisalia'&&!this.lagoon.inside&&!this.mountainPasses.inside?this.volcanicCave.nearestAction(playerLocal):null;
     if(caveAction||this.volcanicCave.inside){
@@ -2086,7 +2324,8 @@ export class WorldView {
     }
     const palaceDoor=this.brisaliaPalace?.nearestDoor(this.player.position);
     if(palaceDoor&&this.traversal.canInteract){
-      const label=`E · ${palaceDoor.open?'Cerrar':'Abrir'} puerta`;this.interactTarget=null;
+      const verb=palaceDoor.open?'Cerrar':'Abrir';
+      const label=palaceDoor.blocked?'Dejá pasar la hoja · E para invertir el giro':`E · ${verb} puerta`;this.interactTarget=null;
       if(label!==this.previousHint){this.previousHint=label;this.callbacks.hint(label);}return;
     }
     const palaceAction=zone.id==='brisalia'&&this.traversal.canInteract?this.brisaliaPalace?.nearestInteraction(this.player.position):null;
@@ -2132,6 +2371,8 @@ export class WorldView {
   }
 
   setVirtualKey(key: string, active: boolean): void {
+    if(key==='shift'&&active&&!this.pressed.has(key))this.sprintTap.press(performance.now());
+    if(key==='shift'&&!active)this.sprintTap.release();
     if(key==='space'&&active&&!this.blocked()&&!this.placement)this.jumpRequested=true;
     if (active) this.pressed.add(key); else this.pressed.delete(key);
   }
@@ -2171,10 +2412,65 @@ export class WorldView {
     this.climate.setSheltered(false);return next;
   }
 
-  interact(): void {
-    if(!this.blocked()&&!this.placement&&this.traversal.canInteract&&this.brisaliaPalace?.nearestDoor(this.player.position)){
-      if(!this.brisaliaPalace.toggleDoor(this.player.position))this.callbacks.notify('Alejate un paso de la hoja para cerrar la puerta.');return;
+  private enemyHit(x:number,z:number,damage:number){
+    if(this.hurtGrace>0||this.geographyLoading||!this.geographicWorld)return;
+    const safe=this.geographicWorld.spawn;
+    this.hurtGrace=.55;
+    if(this.store.takeDamage(damage,safe)){
+      this.hurtGrace=3;
+      void this.travelGeographic(safe.x,safe.z,'Brisalia').then(()=>{
+        this.callbacks.notify('Santi cayó en combate y se recuperó en Brisalia.');
+      }).catch(()=>this.callbacks.notify('La partida quedó guardada en el refugio de Brisalia.'));
+    }else this.traversal.knockBack(x,z);
+  }
+
+  campAction(action:'eat'|'rest'|'provisions'):string {
+    const p=this.player.position;
+    if(this.geographyLoading||this.igneousTransition||this.startupActive)return 'Esperá a llegar al destino.';
+    if(action==='eat')return this.store.eat();
+    if(this.fauna.riding)return 'Bajá del caballo para acampar.';
+    if(this.traversal.mode!=='grounded')return 'Buscá suelo firme.';
+    if(this.skeletons?.threatened(p)||this.lagoonMonster?.threatened(p))return 'Alejate de los enemigos para acampar.';
+    if(action==='rest'){
+      const before=this.store.state.environment;
+      const result=this.store.restAtCamp(this.climate.frame.elapsedHours);
+      if(this.store.state.environment!==before){
+        this.climate.setElapsedHours(this.store.state.environment!.elapsedHours);
+        this.callbacks.onClimate(this.climate.frame);
+      }
+      return result;
     }
+    const town=this.geographicWorld?.town??{x:0,z:0};
+    const localX=p.x-town.x,localZ=p.z-town.z;
+    const inTown=Math.hypot(localX,localZ)<=38||inBrisaliaFootprint(localX,localZ,8);
+    if(this.store.state.zone!=='brisalia'||this.insideUnderground||this.floating?.id||!inTown)
+      return 'Podés reponer raciones en el pueblo de Brisalia.';
+    return this.store.replenishRations();
+  }
+
+  get horsePosition(){return this.fauna.parkingPlace;}
+  callHorse():string{
+    if(this.startupActive||this.geographyLoading||this.geographyFailure||this.igneousTransition)return 'Esperá a que termine el viaje.';
+    if(this.store.state.zone!=='brisalia'||this.insideUnderground||this.floating?.id)return 'Podés llamar al caballo al aire libre en el continente.';
+    if(this.placement||this.assetPlacement?.capturesControls||this.traversal.actionMotionActive||this.abilities.manager.controlLocked)
+      return 'Terminá la acción actual para llamar al caballo.';
+    if(this.traversal.mode!=='grounded')return 'Llamá al caballo desde suelo firme.';
+    return this.fauna.callHorse(this.player.position,this.player.rotation.y,this.traversalWorld(this.zones.get('brisalia')!));
+  }
+  private canUseHorse():boolean{
+    return this.fauna.riding||(this.store.state.zone==='brisalia'&&!this.insideUnderground&&!this.floating?.id&&
+      this.traversal.mode==='grounded'&&!this.traversal.actionMotionActive&&!!this.santi?.isReady&&this.fauna.near(this.player.position));
+  }
+  interact(): void {
+    if(this.canUseHorse()){
+      if(this.blocked()||this.placement||this.geographyLoading||this.igneousTransition||this.abilities.manager.controlLocked)return;
+      const message=this.fauna.interact(this.player.position,this.traversalWorld(this.zones.get(this.store.state.zone)!),this.player.rotation.y);
+      if(message)this.callbacks.notify(message);
+      return;
+    }
+    if(this.store.state.zone==='brisalia'&&!this.insideUnderground&&!this.floating?.id&&!this.blocked()&&
+       !this.placement&&this.traversal.canInteract&&!this.abilities.manager.controlLocked&&this.skeletons?.openTreasure(this.player.position))return;
+    if(!this.blocked()&&!this.placement&&this.traversal.canInteract&&this.brisaliaPalace?.toggleDoor(this.player.position))return;
     if(this.abilities.manager.controlLocked)return;
     if(this.store.state.zone==='brisalia'&&!this.blocked()&&!this.placement&&this.traversal.canInteract){
       const action=this.brisaliaPalace?.nearestInteraction(this.player.position);
@@ -2312,11 +2608,13 @@ export class WorldView {
   }
 
   beginPlacement(type: BuildType): void {
+    if(this.fauna.riding){this.callbacks.notify('Bajá del caballo para construir.');return;}
     if(this.geographicWorld&&(this.geographyLoading||this.floating?.id||
       !this.geographicWorld.isReady([this.plot.x-40,this.plot.z-40,this.plot.x+40,this.plot.z+40]))){
       this.callbacks.notify('Viajá al Claro del Hogar en Brisalia para construir.');return;}
     if(this.insideUnderground){this.callbacks.notify('La parcela de construcción está en Brisalia.');return;}
     if(!this.traversal.canBuild)return;
+    this.mouseControls.release();
     this.cancelPlacement();
     const x=this.plot.x,z=this.plot.z;
     const ghost=this.buildVisuals.create(type,{x,z,rotation:0,
@@ -2417,6 +2715,10 @@ export class WorldView {
 
   /** Nueva partida y relectura del guardado sin recargar el navegador. */
   refreshFromSave(): void {
+    this.fauna.restoreHorse(this.store.state.horsePosition);
+    this.hurtGrace=0;
+    this.lagoonMonster?.reset();
+    this.skeletons?.reset();
     this.abilities.reloadSave();
     this.climate.setElapsedHours(this.store.state.environment?.elapsedHours??9);
     this.callbacks.onClimate(this.climate.frame);
@@ -2459,6 +2761,10 @@ export class WorldView {
   }
 
   dispose(): void {
+    this.santi?.setRiderSeat(undefined,0);this.fauna.dispose();
+    this.lagoonMonster?.dispose();
+    this.skeletons?.dispose();
+    this.mouseControls.dispose();
     this.unsubscribeAudio();
     this.tornadoes.dispose();
     this.geographyPrefetch?.dispose();
@@ -2480,7 +2786,7 @@ export class WorldView {
     this.assetPlacement?.dispose();
     this.characterShadows.dispose();
     this.santi=null;
-    this.dogo?.dispose();this.dogo=null;
+    this.barkSound.dispose();this.callbacks.onDogoSignal?.(null);this.dogo?.dispose();this.dogo=null;
     this.telemetry?.dispose();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

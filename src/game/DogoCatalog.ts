@@ -15,9 +15,9 @@ export const DOGO_FOOT_CHAINS=[
   ['front_thigh.L','front_shin.L','front_toe.L'],['front_thigh.R','front_shin.R','front_toe.R'],
   ['thigh.L','shin.L','toe.L'],['thigh.R','shin.R','toe.R']
 ] as const;
-export type DogoLocomotion = 'idle' | 'walk' | 'run' | 'swim' | 'swimIdle';
+export type DogoLocomotion = 'idle' | 'walk' | 'run' | 'swim' | 'swimIdle' | 'jump';
 export const DOGO_LOCOMOTION = {
-  idle: 'Idle', walk: 'Walk', run: 'Run', swim: 'Swim_Forward', swimIdle: 'Swim_Idle'
+  idle: 'Idle', walk: 'Walk', run: 'Run', swim: 'Swim_Forward', swimIdle: 'Swim_Idle',jump:'Jump_In_Place'
 } as const satisfies Record<DogoLocomotion,DogoActionName>;
 export const DOGO = {
   model: '/assets/characters/dogo/Dogo_Refined.glb',

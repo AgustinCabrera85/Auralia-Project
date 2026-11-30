@@ -7,11 +7,14 @@ import ts from 'typescript';
 import { NullEngine,Scene,FreeCamera,Vector3 } from '@babylonjs/core';
 
 const runtime=resolve('.test-build/dogo-runtime');mkdirSync(runtime,{recursive:true});
-for(const [name,folder] of ['DogoCatalog','DogoFollowController','GroundFootPlacement','DogoSwimAnimations','DogoRunMotion','DogoPlayController','DogoPlayMotion','DogoCompanion'].map(n=>[n,'game']).concat([['GpuAssets','world'],['gpuAssetManifest','world']])){
+for(const [name,folder] of ['DogoCatalog','DogoDiscovery','DogoGait','DogoNavigation','DogoFollowController','GroundFootPlacement','DogoSwimAnimations','DogoRunMotion','DogoPlayController','DogoPlayMotion','DogoCompanion'].map(n=>[n,'game']).concat([['GpuAssets','world'],['gpuAssetManifest','world']])){
   const source=readFileSync(`src/${folder}/${name}.ts`,'utf8');
   const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
     .replaceAll("from './GroundFootPlacement'","from './GroundFootPlacement.mjs'")
     .replaceAll("from './DogoCatalog'","from './DogoCatalog.mjs'")
+    .replaceAll("from './DogoGait'","from './DogoGait.mjs'")
+    .replaceAll("from './DogoDiscovery'","from './DogoDiscovery.mjs'")
+    .replaceAll("from './DogoNavigation'","from './DogoNavigation.mjs'")
     .replaceAll("from './DogoFollowController'","from './DogoFollowController.mjs'")
     .replaceAll("from './DogoSwimAnimations'","from './DogoSwimAnimations.mjs'")
     .replaceAll("from './DogoRunMotion'","from './DogoRunMotion.mjs'")
@@ -98,15 +101,19 @@ for(const hz of [30,60,144]){
   t.z+=dt*11;f.step(dt,t,flat);assert.equal(f.sniffing,false,'movement interrupts sniff');
 }
 // Ground inclination and cadence use real support heights, including cross slopes.
-for(const hz of [30,60,144])for(const [sx,sz] of [[0,.7],[.4,0],[0,-.7]]){
+for(const hz of [30,60,144])for(const [sx,sz] of [[0,.7],[.4,0],[0,-.7],[.25,.95]]){
   const slope={...flat,ground:(x,z,o,m)=>{
     const height=x*sx+z*sz;
     return height<=o+.001&&height>=o-m-.001?{height,normalY:1/Math.hypot(1,sx,sz)}:null;
+  },wall:(x,y,z,dx,dz,reach,walkable=Infinity)=>{
+    const normalY=1/Math.hypot(1,sx,sz),d=(y-x*sx-z*sz)/(dx*sx+dz*sz);
+    return d>=0&&d<reach&&normalY<walkable?{distance:d,normalY,terrain:true}:null;
   }};
   const dt=1/hz,f=new DogoFollowController(),t={...target};f.step(dt,t,slope);
   let maxGait=0;
   for(let i=0;i<hz*8;i++){
     t.z+=4*dt;t.y=t.z*sz;const pitch=f.pitch,roll=f.roll;f.step(dt,t,slope);
+    assert.ok(!f.jumping&&!f.climb,'a continuous incline is walked at '+hz+' Hz');
     assert.ok(Math.abs(f.pitch-pitch)<=1.8*dt+1e-6);
     assert.ok(Math.abs(f.roll-roll)<=1.4*dt+1e-6);
     assert.ok(Math.abs(f.position.y-(f.position.x*sx+f.position.z*sz))<.001,'feet stay on authoritative slope');
@@ -115,6 +122,51 @@ for(const hz of [30,60,144])for(const [sx,sz] of [[0,.7],[.4,0],[0,-.7]]){
   assert.ok(maxGait>1&&Math.hypot(t.x-f.position.x,t.z-f.position.z)<12,'walks up/down slope');
   assert.ok(Math.abs(f.pitch)> .3||Math.abs(f.roll)>.2,'body actually inclines');
   assert.equal(f.recoveries,1);
+}
+// The owner stays on the far side: clear a low rail in flight, and find a
+// walkable route around the very same rail when it is too high to jump.
+function railAtSix(height){
+  return {...flat,
+    canMove:(x,z,fx,fz,y)=>!((fz<6)!==(z<6)&&Math.abs(x)<3.5&&y<height),
+    wall:(x,y,z,dx,dz,reach)=>{
+      const d=(6-z)/dz;
+      return y<height&&d>=0&&d<=reach&&Math.abs(x+dx*d)<3.5?{distance:d}:null;
+    }};
+}
+for(const hz of [30,60,144])for(const height of [.55,4]){
+  const rail=railAtSix(height);
+  const f=new DogoFollowController(),dt=1/hz,t={...target,z:23};
+  f.step(dt,target,flat);Object.assign(f.position,{x:0,y:0,z:0});f.heading=0;
+  let jumped=false,searched=false,cleared=false;
+  for(let i=0;i<hz*14;i++){
+    const old={...f.position};f.step(dt,t,rail);
+    jumped||=f.jumping;searched||=f.searching;
+    if(old.z<6&&f.position.z>=6){
+      cleared=true;
+      assert.ok(Math.abs(f.position.x)>=3.5||Math.min(old.y,f.position.y)>=height,'no crossing through the rail');
+    }
+  }
+  assert.equal(jumped,height<1,'chooses an achievable jump or a walking detour at '+hz+' Hz');
+  assert.ok(searched&&cleared&&!f.searching&&Math.hypot(t.x-f.position.x,t.z-f.position.z)<8,'reunites with a stationary owner');
+  assert.equal(f.position.y,0);assert.equal(f.recoveries,1);
+}
+// Two 2.4 authoring-metre spans with a short landing, as on the Puente Roto.
+for(const direction of [-1,1]){
+  const gaps=[[5,11.5],[19.5,26]],dt=1/30;
+  const bridge={...flat,ground:(x,z,o,m)=>Math.abs(x)>4||gaps.some(([a,b])=>z>a&&z<b)?null:flat.ground(x,z,o,m)};
+  const dog=new DogoFollowController(),start={...target,z:direction>0?2:29};
+  dog.step(dt,start,bridge);Object.assign(dog.position,{x:0,y:0,z:start.z});dog.heading=direction>0?0:Math.PI;
+  const landings=[];
+  for(const z of [15.5,direction>0?31:0]){
+    for(let frame=0;frame<360;frame++){
+      const wasJumping=dog.jumping;
+      dog.step(dt,{...target,z,heading:dog.heading},bridge);
+      if(wasJumping&&!dog.jumping){landings.push(dog.position.z);break;}
+    }
+  }
+  assert.equal(landings.length,2,'two jumps, including the intermediate platform');
+  for(const z of landings)for(const paw of [-.58,.58])assert(bridge.ground(0,z+paw,1,2),'both pairs of paws land on rock');
+  assert.equal(dog.recoveries,1,'only the initial spawn');
 }
 // A thin wall cannot be crossed, even at catch-up speed and low FPS.
 {
@@ -131,6 +183,8 @@ for(const hz of [30,60,144])for(const [sx,sz] of [[0,.7],[.4,0],[0,-.7]]){
   const lake={...flat,ground:(x,z,o,m)=>o>=-12&&o-m<=-12?{height:-12,normalY:1}:null,waterLevel:()=>0};
   const t={...target,y:-1.25,context:'lake'};f.step(.033,t,lake);
   assert.equal(f.locomotion,'swimIdle');assert.ok(Math.abs(f.position.y+DOGO.height*.56)<1e-6);
+  for(let i=0;i<120;i++)f.step(.033,{...t,swimming:true,y:-8},lake);
+  assert.ok(!f.searching&&f.locomotion==='swimIdle','swimming above a diver counts as staying together');
   t.z=30;for(let i=0;i<30;i++)f.step(.033,t,lake);
   assert.equal(f.locomotion,'swim');
   const bad={...flat,ground:()=>null};
@@ -162,6 +216,110 @@ const body=scene.getMeshByName('Dogo_LP');body.computeWorldMatrix(true);
 assert.ok(Math.abs(body.getBoundingInfo().boundingBox.extendSizeWorld.y*2-DOGO.height)<.001);
 const head=scene.getTransformNodeByName('nose');head.computeWorldMatrix(true);
 assert.ok(head.absolutePosition.z>0,'faces +Z like the follower heading');
+{
+  const dt=1/60,t={...target,context:'tail-chase'},offset={x:12,z:-8};
+  dogo.update(dt,t,flat,offset);
+  Object.assign(dogo.follow,{position:{x:0,y:0,z:3.3},heading:Math.PI,speed:0,sniffing:false});
+  Object.assign(dogo.play,{quiet:30,next:'chaseTail'});
+  const neck=scene.getTransformNodeByName('spine.009');
+  for(let frame=0;frame<210;frame++){
+    dogo.update(dt,t,flat,offset);scene.render();
+    assert.equal(dogo.play.mode,'chaseTail');
+    if(frame<30)continue; // Allow the dog to turn onto the circle.
+    neck.computeWorldMatrix(true);head.computeWorldMatrix(true);
+    const nose=head.absolutePosition.subtract(neck.absolutePosition);
+    nose.y=0;nose.normalize();
+    const inward=new Vector3(dogo.play.center.x-dogo.follow.position.x,0,dogo.play.center.z-dogo.follow.position.z).normalize();
+    assert.ok(Vector3.Dot(nose,inward)>.3,'the muzzle points into the turn throughout the chase');
+  }
+}
+{
+  const dt=1/60,incline=(x,z)=>.23*x+.51*z;
+  const ramp={...flat,ground:(x,z,o,m)=>{
+    const h=incline(x,z);
+    return h<=o+.001&&h>=o-m-.001?{height:h,normalY:1/Math.hypot(1,.23,.51)}:null;
+  }};
+  const t={...target,context:'slope-rig'},tracked=DOGO_FOOT_CHAINS.map(c=>scene.getTransformNodeByName(c[2]));
+  let previous=[],drifts=[],errors=[],swings=0;
+  for(let i=0;i<300;i++){
+    t.z+=3.3*dt;t.y=incline(t.x,t.z);dogo.update(dt,t,ramp,{x:0,z:0});scene.render();
+    const state=dogo.status;
+    const paws=tracked.map((toe,k)=>{
+      toe.computeWorldMatrix(true);
+      const p=toe.absolutePosition.clone(),sample=state.footContact.feet[k],stride=dogo.gait.paw(k);
+      const planted=stride?.contact>.94&&stride.weight>.9;
+      if(i>80){
+        assert.equal(state.footContact.feet.length,4,'all four paws have support on a cambered incline');
+        if(planted)errors.push(Math.abs(sample.error));
+        if(planted&&previous[k]?.planted)drifts.push(Vector3.Distance(p,previous[k].p));
+        if(sample.lift>.085)swings++;
+      }
+      return {p,planted};
+    });
+    previous=paws;
+  }
+  const percentile=(a,t)=>a.sort((x,y)=>x-y)[Math.floor(t*a.length)];
+  assert.ok(errors.length>120&&drifts.length>80&&swings>30,'full stance and swing cycles');
+  assert.ok(percentile(errors,.9)<.10,'planted paw height on incline: '+percentile(errors,.9));
+  assert.ok(percentile(drifts,.75)<.025,'planted paws hold while the body advances: '+percentile(drifts,.75));
+}
+{
+  // A thin raised slab has walkable terrain underneath and no vertical wall.
+  const top=2.45,ledge={...flat,ground:(x,z,o,m)=>{
+    if(z>=3&&o>=top&&o-m<=top)return {height:top,normalY:1};
+    return flat.ground(x,z,o,m);
+  },headroom:(x,y,z,h)=>z<3||y>=top-.01||y+h<top};
+  const dt=1/60,t={...target,y:top,z:7.2,context:'terrace'};
+  dogo.update(dt,t,ledge,{x:0,z:0});Object.assign(dogo.follow.position,{x:0,y:0,z:.75});dogo.follow.heading=0;
+  const reached=new Map();
+  for(let i=0;i<180;i++){
+    dogo.update(dt,t,ledge,{x:0,z:0});scene.render();
+    const c=dogo.follow.climb;
+    if(c)for(const leg of DOGO_FOOT_CHAINS){
+      const toe=scene.getTransformNodeByName(leg[2]);toe.computeWorldMatrix(true);
+      if(toe.absolutePosition.z>=c.edge.z-.06&&Math.abs(toe.absolutePosition.y-top)<.13&&!reached.has(leg[2]))
+        reached.set(leg[2],c.phase);
+    }
+  }
+  assert.equal(dogo.follow.position.y,top,'mantles onto a slab above the walkable ground');
+  assert.deepEqual([...reached.keys()],DOGO_FOOT_CHAINS.map(c=>c[2]),'front paws plant first, then hind paws: '+JSON.stringify([...reached]));
+  const phases=[...reached.values()];
+  assert.ok(phases.slice(1).every((v,i)=>v>phases[i]+.025),'four distinct contacts: '+phases);
+}
+{
+  const dt=1/60,t={...target,context:'discovery'},offset={x:0,z:0};
+  dogo.update(dt,t,flat,offset);
+  const prop={...dogo.follow.position,id:'quartz-01',label:'cuarzo',available:()=>true};
+  const nose=(_,seen)=>seen.has(prop.id)?null:prop;
+  const before=dogo.barkCount,at=[];
+  for(let i=0;i<510;i++){
+    const n=dogo.barkCount;dogo.update(dt,t,flat,offset,nose);
+    if(dogo.barkCount>n)at.push(i*dt);
+  }
+  assert.equal(dogo.barkCount-before,6,'two bursts for one find');
+  assert.ok(at[3]-at[2]>2&&at[1]-at[0]<.6&&at[4]-at[3]<.6);
+  assert.equal(dogo.discovery.current,null);
+  t.context='other';let present=true;
+  dogo.update(dt,t,flat,offset,()=>({...prop,available:()=>present}));
+  present=false;dogo.update(dt,t,flat,offset,nose);
+  assert.equal(dogo.discovery.current,null,'collecting cancels subsequent barks');
+}
+{
+  const t={...target,context:'rail'},world=railAtSix(.55),offset={x:0,z:0};
+  dogo.update(1/60,t,world,offset);Object.assign(dogo.follow.position,{x:0,y:0,z:0});
+  t.z=30;
+  let airborne=false,landed=false;
+  for(let frame=0;frame<240;frame++){
+    dogo.update(1/60,t,world,offset);scene.render();
+    if(dogo.follow.position.y>.4){
+      assert.equal(dogo.status.action,'Jump_In_Place');assert.equal(dogo.status.footContact.enabled,false);airborne=true;
+    }
+    if(airborne&&dogo.follow.position.z>6&&!dogo.follow.jumping){
+      assert.equal(dogo.status.footContact.enabled,true);landed=true;break;
+    }
+  }
+  assert.ok(landed,'authored jump blends into grounded locomotion');
+}
 dogo.update(.033,target,flat,{x:0,z:0});scene.render();assert.equal(dogo.status.action,'Idle');
 for(let i=0;i<40;i++){
   dogo.update(.033,{...target,z:15+i*.5},flat,{x:0,z:0});scene.render();

@@ -56,14 +56,21 @@ void main(){
  // The existing UVs are village metres / 12. Keep the inlays fixed to the road,
  // with irregular exposed patches and soil covering low joints and shoulders.
  vec2 cobbleUV=vUV*cobbleRepeat;
+ vec2 plaza=cobbleUV*1.8+vec2(0.0,65.0);
+ float square=(1.0-smoothstep(-1.2,0.0,max(abs(plaza.x)-12.0,abs(plaza.y)-9.0)))*(1.0-regionalRoad);
+ float ring=(1.0-smoothstep(.10,.20,abs(length(plaza)-3.85)))*square;
+ vec2 radialUV=vec2(atan(plaza.y,plaza.x)*3.82,length(plaza))/1.8;
+ if(ring>.5)cobbleUV=radialUV;
  vec3 surface=texture2D(cobbleSurface,cobbleUV).rgb;
  float height=texture2D(cobbleHeight,cobbleUV).r;
  float patches=roadNoise(vUV*1.35)*.72+roadNoise(vUV*4.1+vec2(7.3,2.8))*.28;
- float exposure=mix(smoothstep(.30,.72,patches)*vColor.g,.85+.15*patches,regionalRoad);
+ float exposure=mix((.62+.38*patches)*vColor.g,.85+.15*patches,regionalRoad);
+ exposure=mix(exposure,.92+.08*patches,square);
  float burial=mix(1.02,.34,exposure);
  float inlay=mix(smoothstep(burial-.045,burial+.045,height),smoothstep(.12,.32,height),regionalRoad);
  vec3 tint=mix(vec3(vColor.r),vColor.rgb,regionalRoad);
- vec3 albedo=mix(earth,texture2D(cobbleColor,cobbleUV).rgb,inlay)*tint;
+ vec3 cobbles=texture2D(cobbleColor,cobbleUV).rgb*mix(vec3(1.0),vec3(.68,.74,.76),ring);
+ vec3 albedo=mix(earth,cobbles,inlay)*tint;
  float distanceToCamera=distance(cameraPosition,vPosition);
  float detail=1.0-smoothstep(35.0,95.0,distanceToCamera);
  vec2 bump=(texture2D(relief,vUV).rg*2.0-1.0)*.22;
@@ -74,7 +81,7 @@ void main(){
  vec3 T=normalize(vec3(1.0,0.0,0.0)-baseNormal*baseNormal.x),B=cross(baseNormal,T);
  vec3 N=normalize(T*tangentNormal.x+B*tangentNormal.y+baseNormal*tangentNormal.z);
  float visibility=characterSunVisibility(vPosition);
- float ao=mix(1.0,surface.r,inlay);
+ float ao=mix(1.0,surface.r,inlay)*characterAmbientVisibility(vPosition,baseNormal);
  float diffuse=max(dot(N,sunDirection),0.0);
  vec3 halfVector=normalize(sunDirection+normalize(cameraPosition-vPosition));
  float roughness=surface.g;

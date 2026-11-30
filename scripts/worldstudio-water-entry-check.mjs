@@ -25,7 +25,7 @@ export async function checkWaterEntry(evaluate,capture,save,before=false){
  if(records[0].optics.weight!==0||records[1].optics.weight<.99||records[2].optics.weight!==0)
    throw Error('The shore crossing did not exercise the optical activation boundary');
  if(!before){
-  const regression=await evaluate(`(async()=>{const t=await import('/tests/water-optics.browser.mjs');return {sloping:await t.verifySlopingWater(),boundary:await t.verifyWaterBoundary(),finite:await t.verifyFiniteWater()};})()`);
+  const regression=await evaluate(`(async()=>{const t=await import('/tests/water-optics.browser.mjs');const transmission=await import('/tests/ocean-transmission.browser.mjs');return {sloping:await t.verifySlopingWater(),boundary:await t.verifyWaterBoundary(),clippedWaterline:await t.verifyClippedWaterline(),finite:await t.verifyFiniteWater(),interface:await t.verifyNearInterface(),river:await transmission.verifyRiverTransmission(),lake:await transmission.verifyLakeTransmission()};})()`);
   await save('regressions',regression);
  }
 }

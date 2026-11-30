@@ -1,5 +1,6 @@
 import { MAINLAND, sampleMainlandHeight } from '../terrainData';
 import { nearTerrainSurfaceAt, terrainFootprintAt, TERRAIN_LOD_CONFIG } from '../terrainLod';
+import type { WaterSample } from '../geographicFeatures';
 
 export type GeographicBounds=readonly [number,number,number,number];
 export type GeographicWeights=readonly [number,number,number,number,number,number];
@@ -12,9 +13,12 @@ export interface GeographicSource {
   /** Canonical near-grid spacing, shared by drawing, water clipping and collisions. */
   readonly meshSpacing?:number;
   heightAt(x:number,z:number):number;
-  weightsAt?(x:number,z:number,height:number,slope:number):GeographicWeights;
+  waterFieldAt?(x:number,z:number):WaterSample|null;
+  weightsAt?(x:number,z:number,height:number,slope:number,field?:WaterSample|null):GeographicWeights;
   /** Preserve the canonical surface in geographic corridors at every LOD. */
   preserveDetail?(bounds:GeographicBounds):boolean;
+  /** Shape the triangles around continuous isolines on strongly terraced land. */
+  reliefAt?(bounds:GeographicBounds):{spacing:number;contour:(x:number,z:number)=>number;exposure:(x:number,z:number)=>number}|undefined;
   /** Bounded distant silhouettes, rendered with ordinary far tiles as a whole. */
   horizonLandmarksAt?(x:number,z:number):readonly GeographicBounds[];
   isReady(bounds:GeographicBounds):boolean;

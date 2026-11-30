@@ -17,6 +17,29 @@ const smooth=(a:number,b:number,v:number)=>{const t=clamp((v-a)/(b-a),0,1);retur
 export const dryWaterHeight=(ground:number,renderedGround:number,waterline:number):number=>
   Math.min(ground,renderedGround,waterline)-.05;
 const calm: FlowSample = { directionX: 0, directionZ: 0, velocity: 0, turbulence: .02, curvature:0 };
+
+/** Local shallow-water approximation. Sample the open cross-section ahead
+ * and behind so the current divides at a shoal and rejoins in its lee. */
+export function channelCurrent(x:number,z:number,dx:number,dz:number,grade:number,width:number,
+  depthAt:(x:number,z:number)=>number):FlowSample{
+  const probe=clamp(width*.38,2,5);
+  const depth=depthAt(x,z);
+  if(depth<=0)return calm;
+  const available=(along:number,across:number)=>clamp(depthAt(x+probe*(dx*along-dz*across),
+    z+probe*(dz*along+dx*across)),0,5);
+  const left=available(1,1),right=available(1,-1),ahead=available(1,0);
+  const behindLeft=available(-1,1),behindRight=available(-1,-1);
+  const steer=(left-right)/(1+left+right);
+  const wake=(behindRight-behindLeft)/(1+behindLeft+behindRight);
+  const turn=1.85*steer+.45*wake;
+  const invLength=1/Math.hypot(1,turn);
+  const open=smooth(.03,1.8,depth);
+  const forward=smooth(0,1.3,Math.max(ahead,left,right));
+  const rapid=smooth(.025,.43,grade);
+  const velocity=(1.4+2.5*rapid)*(.22+.78*open)*forward*(1+.25*Math.abs(steer));
+  return {directionX:(dx-dz*turn)*invLength,directionZ:(dz+dx*turn)*invLength,velocity,
+    turbulence:clamp(.06+.69*rapid+.32*Math.abs(steer)+.3*Math.abs(wake),.02,1),curvature:Math.abs(turn)*invLength};
+}
 const basins=[...LAKE_RESERVATIONS,...LAGOONS];
 
 // In the upper valley the carved terrain can sit far below the canonical

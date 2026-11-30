@@ -186,17 +186,7 @@ export function check(){
    assert(maps.every(t=>t.uScale===maps[0].uScale&&t.vScale===maps[0].vScale),name+': relief and colour UVs drift apart');
  }
  assert(!p.materials.get('banner').backFaceCulling,'Flag must show both faces of one plane');
- // Clear aperture, real leaf collider, and both travel directions for every door.
- for(const d of p.doors){
-  const origin=d.root.getAbsolutePosition(),normal=Vector3.TransformNormal(new Vector3(0,0,1),d.root.getWorldMatrix()).normalize();
-  const across=Vector3.TransformNormal(new Vector3(.12,0,0),d.root.getWorldMatrix());
-  const center=origin.add(new Vector3(0,2,0)).add(across),a=center.subtract(normal.scale(1.6)),ray=new Ray(a,normal,3.2);
-  assert(!p.collision.cast(ray),d.id+': an open door still blocks its centre');
-  for(const l of d.leaves){l.pivot.rotation.y=0;l.pivot.computeWorldMatrix(true);for(const m of l.pivot.getChildMeshes())m.computeWorldMatrix(true);}
-  assert(p.collision.cast(ray),d.id+': closed leaf has no collider');
-  for(const l of d.leaves){l.pivot.rotation.y=l.target;l.pivot.computeWorldMatrix(true);for(const m of l.pivot.getChildMeshes())m.computeWorldMatrix(true);}
-  results.doors.push(d.id);
- }
+ results.doors=doorCheck();
  const crossings=[];
  for(const openings of Object.values(PALACE_OPENINGS))for(const o of openings){
   if(o.kind!=='door')continue;
@@ -208,6 +198,48 @@ export function check(){
  results.crossings=crossings;
  results.interactions=interactionCheck();
  return results;
+}
+export function doorCheck(){
+ const world=w(),p=world.brisaliaPalace,original=world.player.position.clone(),completed=[];
+ const expected=Object.values(PALACE_OPENINGS).flat().filter(o=>o.kind==='door').map(o=>o.id).sort();
+ assert(JSON.stringify(p.doors.map(d=>d.id).sort())===JSON.stringify(expected),'Doors differ from the palace floor plans');
+ function pressE(d,at){
+  world.player.position.copyFrom(at);
+  assert(p.nearestDoor(at)===d,d.id+': proximity selected '+p.nearestDoor(at)?.id);
+  const previous=d.open;
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'e'}));
+  window.dispatchEvent(new KeyboardEvent('keyup',{key:'e'}));
+  assert(d.open!==previous,d.id+': E did not toggle the door');
+ }
+ try{
+  for(const d of p.doors){
+   const origin=d.root.getAbsolutePosition(),normal=Vector3.TransformNormal(new Vector3(0,0,1),d.root.getWorldMatrix()).normalize();
+   const center=origin.add(new Vector3(0,2,0)).add(d.leaves[0].axis.scale(.25));
+   const ray=new Ray(center.subtract(normal.scale(1.8)),normal,3.6);
+   const aside=origin.add(normal.scale(12)),leaf=d.leaves[0];
+   assert(d.open&&d.progress===1&&!p.collision.cast(ray),d.id+': initial aperture blocked');
+   const sweptPoint=Vector3.TransformCoordinates(new Vector3(leaf.length/PALACE_SCALE*.75,0,0),
+     Matrix.RotationY(leaf.target*.5).multiply(Matrix.Translation(leaf.pivot.position.x,0,leaf.pivot.position.z)).multiply(d.root.getWorldMatrix()));
+   pressE(d,origin);p.update(.8,sweptPoint,0);
+   assert(d.blocked&&d.progress>0,d.id+': moving leaf passed through Santi');
+   p.update(.8,aside,0);assert(!d.blocked&&d.progress===0,d.id+': failed to resume after obstruction');
+   pressE(d,origin);p.update(.8,aside,0);
+   for(const side of [-1,1]){
+    const approach=origin.add(normal.scale(2*side));
+    pressE(d,approach);p.update(.8,approach,0);p.update(.8,aside,0);
+    assert(d.progress===0&&p.collision.cast(ray)?.pickedMesh?.parent?.parent===d.root,d.id+': closed leaf did not block passage');
+    pressE(d,approach);p.update(.8,approach,0);p.update(.8,aside,0);
+    assert(d.progress===1&&!p.collision.cast(ray),d.id+': doorway still blocked after reopening');
+   }
+   const handle=Vector3.TransformCoordinates(new Vector3(leaf.length/PALACE_SCALE-.22,0,0),leaf.pivot.getWorldMatrix());
+   pressE(d,handle);p.update(.12,aside,0);
+   assert(d.progress>0&&d.progress<1,d.id+': missing swing');
+   pressE(d,origin);p.update(.8,aside,0);
+   assert(d.progress===1,d.id+': failed to reverse');
+   completed.push(d.id);
+  }
+  return completed;
+ }finally{world.player.position.copyFrom(original);}
 }
 export function treeGroundCheck(){
  const world=w(),authored=world.authoredAssets,trees=getWorldDocument().assets.filter(p=>p.id.startsWith('brisalia-cherry-palace:'));
@@ -244,12 +276,12 @@ export function interactionCheck(){
 }
 export async function performanceCheck(){
  const world=w(),p=world.brisaliaPalace;
- await view('front');const sample=async enabled=>{p.root.setEnabled(enabled);p.contactShadows.setEnabled(enabled);for(let i=0;i<6;i++)world.scene.render();const times=[],draws=[];
+ await view('front');const sample=async enabled=>{p.root.setEnabled(enabled);for(let i=0;i<6;i++)world.scene.render();const times=[],draws=[];
   for(let i=0;i<40;i++){await new Promise(requestAnimationFrame);const t=performance.now(),before=world.engine._drawCalls.current;world.scene.render();times.push(performance.now()-t);draws.push(world.engine._drawCalls.current-before);}
   times.sort((a,b)=>a-b);return {cpuRenderMedianMs:times[20],cpuRenderP95Ms:times[38],drawCalls:Math.round(draws.reduce((a,b)=>a+b,0)/draws.length)};};
  const visible=await sample(true),hidden=await sample(false);p.root.setEnabled(true);
  p.update(1,new Vector3(world.geographicWorld.town.x,0,world.geographicWorld.town.z),0);assert(!p.root.isEnabled(),'Palace still renders from the village');
- assert(!p.contactShadows.camera,'Contact postprocess remains attached in the village');
+ assert(!world.scene.postProcessRenderPipelineManager.supportedPipelines.some(pipeline=>pipeline.name==='palace:contact-shadows'),'Palace occlusion must not switch the world render pipeline');
  return {visible,hidden,hiddenFromVillage:!p.root.isEnabled(),triangles:p.stats.triangles,batches:p.stats.batches};
 }
 export function lightingCheck(){

@@ -10,8 +10,9 @@ import { nearTerrainHeightAt } from './terrainLod';
 import { riverSample, streamSample, waterNearChunk, waterSurfaceAt } from './geographicFeatures';
 import { lagoonWaterAt, ownsLagoonWater, LAGOON_FALLS } from './lagoonData';
 import { activeGeography } from './geography/ActiveGeography';
-import { CLEAR_RIVER_PROFILE } from './water/RiverProfile';
 import { clippedWaterSurface } from './water/ClippedWaterSurface';
+import { RIVER_DETAIL_RADIUS } from './water/DistantRiver';
+import { LagoonHorizonSurface } from './water/LagoonHorizonSurface';
 const ownsWater=(x:number,z:number)=>activeGeography()?.ownsLagoon(x,z)??ownsLagoonWater(x,z);
 
 type Cell={cx:number;cz:number};
@@ -29,6 +30,7 @@ export class GeographyStream {
   private readonly poolMaterial:ShaderMaterial;
   private readonly waterMasks:ReturnType<typeof loadWaterMasks>;
   private waterfall:WaterfallSurface|null=null;
+  private lagoonHorizon:LagoonHorizonSurface|null=null;
   // AURALIA_WATER_JOIN_V5: replaced only when a linked v4 cascade is authored.
   private usesAuthoredFall():boolean {
     return getWorldDocument().water.some(w=>w.profile==='fall'&&w.joinToLegacyRiver===true);
@@ -47,16 +49,25 @@ export class GeographyStream {
       const p=impacts[i];this.impacts[i].set(p?.x??0,p?.z??0,p?.radius??0,p?.strength??0);
     }
     this.waterMasks=loadWaterMasks(scene);
-    this.material=createWorldWaterMaterial(scene,'river',this.waterMasks,activeGeography()?{
-      ...CLEAR_RIVER_PROFILE,uDeepColor:'#214d50',uShallowColor:'#6a9b90'}:{});
-    this.poolMaterial=createWorldWaterMaterial(scene,'pool',this.waterMasks,activeGeography()?{uClearWater:1,uWaveAmp:.28,
+    const streamed=!!activeGeography()?.waterFieldAt;
+    this.poolMaterial=createWorldWaterMaterial(scene,'pool',this.waterMasks,streamed?{uClearWater:1,uFlowField:1,uTerrainRiverLod:activeGeography()?.basinWaterNear?1:0,uFlowSpeed:1.2,uWaveAmp:.28,
       uWaveSpeed:1.1,uNormalStrength:.9,uCaustics:.4,uDeepColor:'#103f46',uShallowColor:'#4b9987',
       uFoamIntensity:.85,uFoamWidth:2.1,uFoamBreakup:.65,uContactFoam:.85,
       uImpactWidth:5.5,uImpactFoam:1.2,uImpactRipples:1,uImpactTurbulence:1.1}:{});
+    this.material=streamed?this.poolMaterial:createWorldWaterMaterial(scene,'river',this.waterMasks);
   }
 
   setActiveChunks(cells:readonly Cell[],x:number,z:number):void{
     const size=MAINLAND.chunkSize;
+    const geography=activeGeography();
+    const lagoon=geography?.horizonLagoonAt?.(x,z);
+    if(lagoon&&geography?.waterFieldAt){
+      if(!this.lagoonHorizon&&geography.source.isReady(lagoon.bounds))
+        this.lagoonHorizon=new LagoonHorizonSurface(this.scene,this.parent,this.poolMaterial,geography,lagoon);
+    }else if(this.lagoonHorizon){
+      this.lagoonHorizon.mesh.dispose();
+      this.lagoonHorizon=null;
+    }
     const hasWater=(cx:number,cz:number):boolean=>
       waterNearChunk(cx,cz,size)||(!activeGeography()&&
         cz*size<=-1060&&(cz+1)*size>=-1800&&
@@ -74,7 +85,11 @@ export class GeographyStream {
       if(nearKeys.has(key))continue;
       const dx=Math.max(0,Math.abs((cx+.5)*size-x)-size/2);
       const dz=Math.max(0,Math.abs((cz+.5)*size-z)-size/2);
-      if(Math.hypot(dx,dz)>FAR_WATER_RADIUS||!hasWater(cx,cz))continue;
+      const distance=Math.hypot(dx,dz);
+      if(distance>FAR_WATER_RADIUS)continue;
+      if(distance>RIVER_DETAIL_RADIUS&&geography?.basinWaterNear){
+        if(!geography.basinWaterNear(cx,cz,size))continue;
+      }else if(!hasWater(cx,cz))continue;
       far.push({cx,cz});farKeys.add(key);
     }
     const waterfallVisible=!activeGeography()&&[...desired,...far].some(cell=>
@@ -93,6 +108,7 @@ export class GeographyStream {
       mesh?.dispose(false,false);
       this.farMeshes.delete(key);
     }
+    this.lagoonHorizon?.update(this.meshes,this.farMeshes);
     this.pending=[
       ...desired.filter(c=>!this.meshes.has(chunkKey(c.cx,c.cz))).map(c=>({...c,lod:'near' as const})),
       ...far.filter(c=>!this.farMeshes.has(chunkKey(c.cx,c.cz))).map(c=>({...c,lod:'far' as const}))
@@ -117,7 +133,7 @@ export class GeographyStream {
       this.waterfall.dispose();this.waterfall=null;
     }
     this.time+=Math.min(.10,Math.max(0,dt));
-    updateWorldWaterMaterial(this.material,'river',this.scene,this.time);
+    if(this.material!==this.poolMaterial)updateWorldWaterMaterial(this.material,'river',this.scene,this.time);
     updateWorldWaterMaterial(this.poolMaterial,'pool',this.scene,this.time,{impactEnabled:this.impactEnabled,
       impactA:this.impacts[0],impactB:this.impacts[1]});
     this.poolMaterial.setVector4('uImpactC',this.impacts[2]);
@@ -154,6 +170,7 @@ export class GeographyStream {
       }
       if(lod==='near'||performance.now()>=deadline)break;
     }
+    if(completed)this.lagoonHorizon?.update(this.meshes,this.farMeshes);
   }
 
   private cancelBuild():void{
@@ -163,7 +180,7 @@ export class GeographyStream {
 
   private *createWater(cx:number,cz:number,step:number,lod:'near'|'far'):Generator<void,Mesh|null,void>{
     const active=activeGeography();
-    if(active?.waterFieldAt)return yield* clippedWaterSurface(this.scene,this.parent,active,cx,cz,lod,this.material,this.poolMaterial);
+    if(active?.waterFieldAt)return yield* clippedWaterSurface(this.scene,this.parent,active,cx,cz,lod,this.material);
     const size=MAINLAND.chunkSize;
     const positions:number[]=[],normals:number[]=[],colors:number[]=[],uvs:number[]=[],uv2:number[]=[],indices:number[]=[];
     let poolQuads=0,riverQuads=0;
@@ -292,13 +309,15 @@ export class GeographyStream {
   dispose():void{
     this.pending=[];
     this.cancelBuild();
+    this.lagoonHorizon?.mesh.dispose();
+    this.lagoonHorizon=null;
     this.waterfall?.dispose();
     this.waterfall=null;
     for(const mesh of this.meshes.values())mesh?.dispose(false,false);
     this.meshes.clear();
     for(const mesh of this.farMeshes.values())mesh?.dispose(false,false);
     this.farMeshes.clear();
-    this.material.dispose(false,false);
+    if(this.material!==this.poolMaterial)this.material.dispose(false,false);
     this.poolMaterial.dispose(false,false);
     this.waterMasks.caustics.dispose();
     this.waterMasks.waterfall.dispose();

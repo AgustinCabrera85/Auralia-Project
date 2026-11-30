@@ -1,5 +1,7 @@
 import { Color3, Mesh, MeshBuilder, Scene, StandardMaterial, TransformNode, VertexData } from '@babylonjs/core';
-import { BRIDGE, WATERFALL } from './geographicFeatures';
+import { ARROYO_CROSSING, WATERFALL } from './geographicFeatures';
+import {BRIDGE_DEFINITIONS,createBridgeRoutes} from './mountainRoutes';
+import {buildRoadBridge,createBridgeMaterials} from './RoadBridge';
 import type { PointOfInterest } from './pointsOfInterest';
 import type { PlayablePlace } from './geography/PlayablePlaces';
 
@@ -20,7 +22,19 @@ export function createPointOfInterestView(
 ):TransformNode{
   const root=new TransformNode(`lugar-${place.id}`,scene);
   root.parent=parent;
-  root.position.set(place.x,place.kind==='bridge'?BRIDGE.level:heightAt(place.x,place.z),place.z);
+  root.position.set(place.x,heightAt(place.x,place.z),place.z);
+  if(place.kind==='bridge'){
+    // A standalone POI preview has no MountainPassSystem to supply an owner.
+    const def=BRIDGE_DEFINITIONS.find(b=>b.id===place.id)??ARROYO_CROSSING;
+    const a={x:(def.a.x-def.b.x)/2,z:(def.a.z-def.b.z)/2},b={x:-a.x,z:-a.z};
+    const ground=(x:number,z:number)=>heightAt(place.x+x,place.z+z)-root.position.y;
+    const [route]=createBridgeRoutes(ground,[{...def,a,b}]),materials=createBridgeMaterials(scene);
+    const iron=new StandardMaterial('herrajes-puente',scene);
+    iron.diffuseColor=new Color3(.23,.30,.28);
+    buildRoadBridge(root,route,ground,materials,iron,def.id==='viaducto-canon'||def.id==='puente-cordillera');
+    root.onDisposeObservable.addOnce(()=>{for(const mat of [...Object.values(materials),iron])mat.dispose(false,true);});
+    return root;
+  }
   const material=(name:string,color:string,alpha=1):StandardMaterial=>{
     const mat=new StandardMaterial(`lugar-${place.id}-${name}`,scene);
     mat.diffuseColor=Color3.FromHexString(color);
@@ -30,7 +44,6 @@ export function createPointOfInterestView(
   };
   const stone=material('piedra','#899497');
   const dark=material('sombra','#3a4449');
-  const wood=material('madera','#986f4e');
   const water=material('agua','#c1e9e5',.2);
   water.emissiveColor=new Color3(.018,.04,.045);
   water.backFaceCulling=false;
@@ -79,15 +92,6 @@ export function createPointOfInterestView(
     box('interior-cueva',7,6,.35,0,3,-2,dark);
     for(const x of [-4,4])rock('pared-cueva',6,x,2,-1,.8,1.2,1);
     rock('arco-cueva',10,0,6,-1,1,.32,.8);
-  } else if(place.kind==='bridge'){
-    root.rotation.y=Math.atan2(.8,-.6);
-    box('tablero-puente',9,.65,BRIDGE.halfLength*2,0,0,0,wood);
-    box('rampa-puente',9,.65,BRIDGE.approachLength,0,-.4,-BRIDGE.halfLength-BRIDGE.approachLength/2,wood)
-      .rotation.x=-Math.atan2(.8,BRIDGE.approachLength);
-    for(const x of [-4.1,4.1]){
-      box('baranda-puente',.3,.35,BRIDGE.halfLength*2,x,1.35,0,wood);
-      for(const z of [-18,-9,0,9,18])box('poste-puente',.4,2.3,.4,x,.9,z,wood);
-    }
   }
   return root;
 }

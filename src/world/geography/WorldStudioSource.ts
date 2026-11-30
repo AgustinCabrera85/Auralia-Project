@@ -135,12 +135,13 @@ export class WorldStudioSource implements GeographicSource {
     }
     return mask;
   }
-  heightAt(x:number,z:number):number{
+  heightAt(x:number,z:number,shape?:(x:number,z:number,height:number,slope:number,unreserved:number)=>number):number{
     const base=this.baseHeightAt(x,z);if(!this.detailEnabled)return base;
     const mask=this.detailMaskAt(x,z,base);if(mask===0)return base;
     // Keep authored cliffs. The minimum detail scale is three near-grid steps.
     const d=6,slope=Math.hypot(this.baseHeightAt(x-d,z)-this.baseHeightAt(x+d,z),this.baseHeightAt(x,z-d)-this.baseHeightAt(x,z+d))/(2*d);
-    return base+mask*(1-smooth(.65,1.2,slope))*(.9*noise(x/48,z/48,this.seed)+.35*noise(x/18,z/18,this.seed+17));
+    const height=base+mask*(1-smooth(.65,1.2,slope))*(.9*noise(x/48,z/48,this.seed)+.35*noise(x/18,z/18,this.seed+17));
+    return shape?shape(x,z,height,slope,mask):height;
   }
   weightsAt(_x:number,_z:number,height:number,slope:number):GeographicWeights{
     const rock=smooth(.32,1.2,slope)*.96;

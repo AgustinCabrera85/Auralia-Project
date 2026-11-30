@@ -3,12 +3,15 @@ import { TerrainRoadPaint, ROAD_GLSL, ROAD_UNIFORMS, ROAD_SAMPLERS } from './Ter
  * Auralia World Editor — Surface Materials v2.
  * Six independently authored 1K albedos and normal maps; two 1K runtime normal atlases.
  * Keeps the existing WorldEditState painting / TerrainStream vertex-weight protocol:
- *   color RGBA = grass, soil, rock, sand; uv XY = snow, lava.
+ *   color RGBA = grass, soil, rock, sand; uv XYZ = snow, lava, exposed strata.
  * Does not alter original TerrainMaterial.ts (whose biome weights grass uses).
  */
 import { Color3, DirectionalLight, Effect, Scene, ShaderMaterial, Texture, Vector2, Vector3 } from '@babylonjs/core';
 import type { TerrainMaterialConfig } from './TerrainMaterial';
 import { FOLIAGE_FOREST } from '../foliageForestConfig';
+import { CRISOL_BANK_GLSL } from '../CrisolCaldera';
+import { CRISOL_LEDGE_GLSL } from '../geography/MountainTerraces';
+import { bindRiverBasins, RIVER_DISTANCE_GLSL, RIVER_TERRAIN_VERTEX, RIVER_TERRAIN_FRAGMENT } from '../water/DistantRiver';
 
 import { bindCharacterShadow, CHARACTER_SHADOW_GLSL, CHARACTER_SHADOW_UNIFORMS } from './CharacterShadowSampling';
 
@@ -19,21 +22,24 @@ precision highp float;
 attribute vec3 position;
 attribute vec3 normal;
 attribute vec4 color;
-attribute vec2 uv;
+attribute vec3 uv;
 uniform mat4 world;
 uniform mat4 worldViewProjection;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vBaseWeights;
-varying vec2 vExtraWeights;
+varying vec3 vExtraWeights;
+${RIVER_DISTANCE_GLSL}
+${RIVER_TERRAIN_VERTEX}
 void main(void) {
-  vec4 wp = world * vec4(position, 1.0);
+  vec3 p=riverTerrainPosition(position,world);
+  vec4 wp = world * vec4(p, 1.0);
   vWorldPos = wp.xyz;
   vNormal = normalize(mat3(world) * normal);
   vBaseWeights = color;
   // These are splat weights, not texture coordinates.
   vExtraWeights = uv;
-  gl_Position = worldViewProjection * vec4(position, 1.0);
+  gl_Position = worldViewProjection * vec4(p, 1.0);
 }
 `;
 
@@ -42,17 +48,23 @@ precision highp float;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vBaseWeights;
-varying vec2 vExtraWeights;
+varying vec3 vExtraWeights;
 #ifdef CHARACTER_SHADOWS
 ${CHARACTER_SHADOW_GLSL}
 #else
 float characterSunVisibility(vec3 p){return 1.0;}
+float characterAmbientVisibility(vec3 p,vec3 n){return 1.0;}
 #endif
 uniform vec3 cameraPosition;
 uniform vec3 sunDirection;
 uniform vec3 sunColor;
 uniform vec3 fogColor;
 uniform float fogDensity;
+uniform float waterTime;
+${RIVER_DISTANCE_GLSL}
+${RIVER_TERRAIN_FRAGMENT}
+${CRISOL_BANK_GLSL}
+${CRISOL_LEDGE_GLSL}
 uniform float macroStrength;
 uniform float macroScale;
 uniform float layerScale;
@@ -96,12 +108,20 @@ vec3 sampleRockBump(vec3 p,vec3 axes){
 }
 void main(void) {
   vec4 w0=max(vBaseWeights,vec4(0.0));
-  vec2 w1=max(vExtraWeights,vec2(0.0));
+  vec2 w1=max(vExtraWeights.xy,vec2(0.0));
   float weightSum=max(dot(w0,vec4(1.0))+w1.x+w1.y,0.00001);
   w0/=weightSum;
   w1/=weightSum;
   vec3 geometricNormal=normalize(vNormal);
   if(!gl_FrontFacing) geometricNormal=-geometricNormal;
+  vec3 face=cross(dFdx(vWorldPos),dFdy(vWorldPos));
+  face*=inversesqrt(max(dot(face,face),1.e-16));
+  if(dot(face,geometricNormal)<0.)face=-face;
+  float exposed=1.-smoothstep(.28,.65,abs(face.y));
+  geometricNormal=normalize(mix(geometricNormal,face,exposed));
+  w0.z+=exposed*(w0.x+w0.y+w0.w+w1.x);
+  w0.xyw*=1.-exposed;w1.x*=1.-exposed;
+  shadeCrisolLedge(vWorldPos,vExtraWeights.z,geometricNormal,w0);
   vec3 axes=pow(abs(geometricNormal),vec3(6.0));
   axes/=max(axes.x+axes.y+axes.z,0.00001);
 
@@ -140,6 +160,8 @@ void main(void) {
 
   vec3 albedo=grass.rgb*w0.x+soil.rgb*w0.y+rock.rgb*w0.z+sand.rgb*w0.w+
               snow.rgb*w1.x+lava.rgb*w1.y;
+  float summitBank=crisolBank(vWorldPos);
+  albedo=mix(albedo,rock.rgb*.72,summitBank);
   float roughness=clamp(grass.a*w0.x+soil.a*w0.y+rock.a*w0.z+
     sand.a*w0.w+snow.a*w1.x+lava.a*w1.y,.15,.99);
 
@@ -171,7 +193,7 @@ void main(void) {
   vec3 L=normalize(sunDirection);
   float visibility=characterSunVisibility(vWorldPos);
   float light=max(dot(N,L),0.0)*visibility;
-  float ambient=clamp(.65+.25*N.y,.36,1.0);
+  float ambient=clamp(.65+.25*N.y,.36,1.0)*characterAmbientVisibility(vWorldPos,geometricNormal);
   vec3 lit=albedo*(vec3(.46,.51,.54)*ambient+sunColor*light);
   vec3 V=normalize(cameraPosition-vWorldPos);
   vec3 H=normalize(V+L);
@@ -182,6 +204,8 @@ void main(void) {
   // Emission follows the lava texture's molten fissures, not an orange tint.
   float molten=clamp((lava.r-lava.g)*2.2,0.0,1.0);
   lit+=lava.rgb*w1.y*(.25+1.1*molten);
+  lit=crisolBankLight(lit,summitBank,vWorldPos);
+  lit=distantRiverColor(lit,vWorldPos,geometricNormal,cameraPosition,fogColor,waterTime);
   float distanceToCamera=length(vWorldPos-cameraPosition);
   float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
   gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),1.0);
@@ -190,20 +214,21 @@ void main(void) {
 
 const SURFACES=['grass','soil','rock','sand','snow','lava'] as const;
 
-export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig):
+export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,distantRivers=false):
   {material:ShaderMaterial;dispose:()=>void}{
   const roadsEnabled=scene.getEngine().getCaps().maxTexturesImageUnits>=12;
   const shadows=scene.getEngine().getCaps().maxTexturesImageUnits>8;
   const material=new ShaderMaterial('auralia-terrain-six-textures-v2',scene,
     {vertex:SHADER,fragment:SHADER},
-    {attributes:['position','normal','color','uv'],
-     defines:[...(shadows?['#define CHARACTER_SHADOWS']:[]),...(roadsEnabled?['#define TERRAIN_ROADS']:[])],
+    {attributes:['position','normal','color','uv',...(distantRivers?['riverDepth']:[])],
+     defines:[...(distantRivers?['#define DISTANT_RIVERS']:[]),...(shadows?['#define CHARACTER_SHADOWS']:[]),...(roadsEnabled?['#define TERRAIN_ROADS']:[])],
      uniforms:['world','worldViewProjection','cameraPosition','sunDirection','sunColor',
-       'fogColor','fogDensity','macroStrength','macroScale','layerScale',
+       'fogColor','fogDensity','waterTime','riverBasins','macroStrength','macroScale','layerScale',
        'forestCenter','forestRadii',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS],
      samplers:[...SURFACES.map(s=>`tex${s[0].toUpperCase()}${s.slice(1)}`),
        'normAtlas0','normAtlas1',...(shadows?['characterShadowMap']:[]),...(roadsEnabled?ROAD_SAMPLERS:[])]});
   const roads=roadsEnabled?new TerrainRoadPaint(scene,material):undefined;
+  if(distantRivers)bindRiverBasins(material);
   material.backFaceCulling=false;
   const light=scene.lights.find(l=>l instanceof DirectionalLight) as DirectionalLight|undefined;
   material.setVector3('sunDirection',light?light.direction.scale(-1).normalize():new Vector3(.5,1,-.4).normalize());
@@ -234,6 +259,7 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig):
   }
   const lightDirection=new Vector3(),lightColor=new Color3();
   const observer=scene.onBeforeRenderObservable.add(()=>{
+    if(distantRivers)material.setFloat('waterTime',performance.now()*.001);
     if(shadows)bindCharacterShadow(material,scene);
     // Vegetation already follows the live climate lights; keep the floor in
     // the same daylight rather than the light captured when the map loaded.

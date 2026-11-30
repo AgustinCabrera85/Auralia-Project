@@ -17,6 +17,7 @@ import { CRYSTAL_KINDS, GEOLOGY_ASSET_KINDS, PROP_CONFIG, PROP_KINDS, propsForCh
   SPECIAL_ASSETS, type PropKind, type PropPlacement } from './worldPropsData';
 import { ForgeFire } from './ForgeFire';
 import { activeGeography } from './geography/ActiveGeography';
+import { updateInstanceBuffer } from './DynamicInstanceBuffers';
 
 type Cell={cx:number;cz:number};
 type CrystalKind='cristalAzul'|'cristalCeleste';
@@ -46,6 +47,7 @@ export class WorldPropSystem {
   private focus={x:0,z:0};
   private colliderFocus={x:Infinity,z:Infinity};
   private decorationFocus={x:Infinity,z:Infinity};
+  private readonly placementMatrices=new WeakMap<PropPlacement,Float32Array>();
   private protectedRockId:string|null=null;
   private ready=false;
   private disposed=false;
@@ -60,6 +62,7 @@ export class WorldPropSystem {
   get activeCrystalCount():number{return this.resources.size;}
   get sharedAssetCount():number{return this.sources.size;}
   get activeRockColliderCount():number{return this.rockColliders.activeColliderCount;}
+  perchCandidates(x:number,z:number,range:number){return this.rockColliders.perchCandidates(x,z,range);}
   waterContacts(x:number,z:number,waterAt:(x:number,z:number)=>number|null){
     return this.rockColliders.waterContacts(x,z,waterAt);
   }
@@ -190,7 +193,7 @@ export class WorldPropSystem {
         configureGeologyMaterial(source.material,id,adjusted);
   }
 
-  setActiveChunks(cells:readonly Cell[],x:number,z:number):void{
+  setActiveChunks(cells:readonly Cell[],x:number,z:number,supportChanged=false):void{
     this.lastCells=cells;
     this.focus={x,z};
     this.center=chunkOf(x,z);
@@ -226,9 +229,9 @@ export class WorldPropSystem {
       const db=(b.cx+.5-x/MAINLAND.chunkSize)**2+(b.cz+.5-z/MAINLAND.chunkSize)**2;
       return da-db;
     });
-    if(this.ready&&(changed||Math.hypot(x-this.decorationFocus.x,
+    if(this.ready&&(changed||this.cliffLodSource&&this.formations.size&&Math.hypot(x-this.decorationFocus.x,
       z-this.decorationFocus.z)>72))this.refreshDecoration();
-    this.syncRockColliders();
+    if(changed||supportChanged||Math.hypot(x-this.colliderFocus.x,z-this.colliderFocus.z)>8)this.syncRockColliders();
   }
 
   /** Rebuild collider instances only after meaningful movement or a support change. */
@@ -239,10 +242,10 @@ export class WorldPropSystem {
     this.focus={x,z};
     this.protectedRockId=protectedRockId;
     if(supportChanged){
-      this.setActiveChunks(this.lastCells,x,z);
+      this.setActiveChunks(this.lastCells,x,z,true);
       return;
     }
-    if(this.ready&&Math.hypot(x-this.decorationFocus.x,
+    if(this.ready&&this.cliffLodSource&&this.formations.size&&Math.hypot(x-this.decorationFocus.x,
       z-this.decorationFocus.z)>72)this.refreshDecoration();
     if(Math.hypot(x-this.colliderFocus.x,z-this.colliderFocus.z)>8)this.syncRockColliders();
   }
@@ -270,9 +273,12 @@ export class WorldPropSystem {
       const placements=propsForChunk(cell.cx,cell.cz,this.exclusions());
       this.chunks.set(chunkKey(cell.cx,cell.cz),placements);
       for(const p of placements)if(isCrystal(p.kind))this.createResource(p);
-      this.refreshDecoration();
-      this.syncRockColliders();
+      if(placements.some(p=>!isCrystal(p.kind))){
+        this.refreshDecoration();
+        this.syncRockColliders();
+      }
     }
+    if(dt===0)return;
     this.clock+=dt;this.respawnCheck+=dt;
     this.forgeFire?.update(this.clock);
     const check=this.respawnCheck>=1;
@@ -295,14 +301,18 @@ export class WorldPropSystem {
     const rectMatrices:number[][]=Array.from({length:RECT_ROCK_PART_COUNT},()=>[]);
     for(const p of this.allPlacements()){
       if(isCrystal(p.kind)||!this.sources.has(p.kind))continue;
-      const transform=Matrix.Compose(new Vector3(p.scaleXZ??p.scale,p.scaleY??p.scale,p.scaleXZ??p.scale),
-        Quaternion.RotationAxis(Vector3.Up(),p.yaw),new Vector3(p.x,p.y,p.z));
+      let matrix=this.placementMatrices.get(p);
+      if(!matrix){
+        matrix=Float32Array.from(Matrix.Compose(new Vector3(p.scaleXZ??p.scale,p.scaleY??p.scale,p.scaleXZ??p.scale),
+          Quaternion.RotationAxis(Vector3.Up(),p.yaw),new Vector3(p.x,p.y,p.z)).m);
+        this.placementMatrices.set(p,matrix);
+      }
       if(p.kind==='acantilado2'&&this.cliffLodSource&&
         Math.hypot(p.x-this.focus.x,p.z-this.focus.z)>TERRAIN_LOD_CONFIG.cliffDetailDistance)
-        cliffLodMatrices.push(...transform.m);
-      else if(p.kind==='packRocas')rockMatrices[p.partIndex??0]?.push(...transform.m);
-      else if(p.kind==='rocasRectangulares')rectMatrices[p.pieceIndex??0]?.push(...transform.m);
-      else matrices.get(p.kind)!.push(...transform.m);
+        cliffLodMatrices.push(...matrix);
+      else if(p.kind==='packRocas')rockMatrices[p.partIndex??0]?.push(...matrix);
+      else if(p.kind==='rocasRectangulares')rectMatrices[p.pieceIndex??0]?.push(...matrix);
+      else matrices.get(p.kind)!.push(...matrix);
     }
     for(const kind of renderKinds){
       for(const [index,source] of (this.sources.get(kind)??[]).entries()){
@@ -310,30 +320,14 @@ export class WorldPropSystem {
         // Exactly ONE part per procedural placement, not all 17 parts.
         const data=kind==='packRocas'?(rockMatrices[index]??[]):
           kind==='rocasRectangulares'?(rectMatrices[index]??[]):matrices.get(kind)!;
-        if(!data.length){
-          if(source.thinInstanceCount){
-            source.thinInstanceSetBuffer('matrix',null,16,true);
-            source.refreshBoundingInfo(true);
-          }
-          source.isVisible=false;
-          continue;
-        }
-        source.thinInstanceSetBuffer('matrix',new Float32Array(data),16,true);
-        source.thinInstanceRefreshBoundingInfo();
-        source.isVisible=true;
+        updateInstanceBuffer(source,'matrix',data,16);
+        source.isVisible=data.length>0;
       }
     }
     if(this.cliffLodSource){
       const source=this.cliffLodSource;
-      if(cliffLodMatrices.length){
-        source.thinInstanceSetBuffer('matrix',new Float32Array(cliffLodMatrices),16,true);
-        source.thinInstanceRefreshBoundingInfo();
-        source.isVisible=true;
-      }else{
-        source.thinInstanceSetBuffer('matrix',null,16,true);
-        source.refreshBoundingInfo(true);
-        source.isVisible=false;
-      }
+      updateInstanceBuffer(source,'matrix',cliffLodMatrices,16);
+      source.isVisible=cliffLodMatrices.length>0;
     }
   }
 
@@ -378,14 +372,14 @@ export class WorldPropSystem {
     this.resources.set(p.id,{placement:p,root,glow,phase:(p.x+p.z)*.03});
   }
 
-  nearestResource(x:number,z:number,radius=6.4):NearbyCrystal|null{
+  nearestResource(x:number,z:number,radius=6.4,accept?:(id:string,x:number,y:number,z:number)=>boolean):NearbyCrystal|null{
     let nearest:NearbyCrystal|null=null,best=radius;
     const now=Date.now();
     for(const visual of this.resources.values()){
       const p=visual.placement;
       if(!isCrystal(p.kind)||this.store.resourceReadyAt(p.id)>now)continue;
       const d=Math.hypot(x-p.x,z-p.z);
-      if(d>=best)continue;
+      if(d>=best||accept&&!accept(p.id,p.x,visual.root.getAbsolutePosition().y,p.z))continue;
       const info=crystalInfo[p.kind];best=d;
       nearest={id:p.id,label:info.label,resource:info.resource,amount:info.amount,x:p.x,z:p.z,visual:visual.root};
     }

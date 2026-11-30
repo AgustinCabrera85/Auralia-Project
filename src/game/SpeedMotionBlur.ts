@@ -13,6 +13,7 @@ precision highp float;
 varying vec2 vUV;
 uniform sampler2D textureSampler;
 uniform float blurAmount;
+uniform float gallopStrength;
 uniform float immersion;
 uniform float waterDepth;
 uniform float waterTime;
@@ -38,11 +39,15 @@ void main(void) {
   float edge=smoothstep(.12,.7,length(vUV-vec2(.5)));
   vec2 waterUV=clamp(waterRefractedUV(vUV)+vec2(sin(vUV.y*18.0+waterTime*.8),cos(vUV.x*16.0-waterTime*.65))*
     .0013*immersion*edge,vec2(.001),vec2(.999));
-  if (blurAmount < 0.0005) {
+  vec2 centered=vUV*2.0-1.0;
+  float rim=max(abs(centered.x),abs(centered.y));
+  float periphery=smoothstep(.62,.98,rim)*gallopStrength;
+  float zoom=blurAmount+.045*periphery;
+  if (zoom < 0.0005) {
     gl_FragColor = underwaterGrade(texture2D(textureSampler, waterUV),waterUV);
     return;
   }
-  vec2 streak = (vUV - vec2(0.5)) * blurAmount;
+  vec2 streak = (vUV - vec2(0.5)) * zoom;
   vec4 original = texture2D(textureSampler, vUV);
   vec4 color = original * 0.20;
   color += texture2D(textureSampler, clamp(vUV - streak * 0.18, vec2(0.001), vec2(0.999))) * 0.17;
@@ -54,7 +59,17 @@ void main(void) {
   // original core rather than averaging it away across the blur taps.
   float brightness = max(original.r, max(original.g, original.b));
   float highlight = smoothstep(0.72, 0.98, brightness);
-  gl_FragColor = underwaterGrade(vec4(mix(original.rgb, color.rgb, 0.75 * (1.0 - highlight)), original.a),vUV);
+  color.rgb=mix(original.rgb,color.rgb,.75*(1.0-highlight));
+  if(periphery>.001){
+    // Fixed headings keep the wisps coherent as they travel out of the frame.
+    float lane=(atan(centered.y,centered.x)/6.2831853+.5)*112.0;
+    float seed=fract(sin(mod(floor(lane),112.0)*78.233)*43758.5453);
+    float stripe=1.0-smoothstep(.012,.13,abs(fract(lane)-(.32+.36*seed)));
+    float phase=fract(waterTime*(.65+.30*seed)+seed);
+    float taper=1.0-smoothstep(0.0,.20,abs(rim-(.53+.70*phase)));
+    color.rgb=mix(color.rgb,vec3(.92,.96,.98),periphery*stripe*taper*(.14+.23*seed));
+  }
+  gl_FragColor = underwaterGrade(vec4(color.rgb,original.a),vUV);
 }`;
 
 export class SpeedBlurEnvelope {
@@ -80,6 +95,7 @@ export class SpeedMotionBlur {
   private readonly postProcess:PostProcess;
   private attached=false;
   private amount=0;
+  private gallopStrength=0;
   private immersion=0;
   private waterDepth=0;
   private waterTime=0;
@@ -89,10 +105,11 @@ export class SpeedMotionBlur {
     this.optics=new WaterOptics(camera);
     Effect.ShadersStore[`${SHADER_NAME}FragmentShader`]=FRAGMENT_SHADER;
     this.postProcess=new PostProcess('desenfoque-de-impulso',SHADER_NAME,
-      ['blurAmount','immersion','waterDepth','waterTime','waterOpticsWeight','waterLevel',
-        'waterEye','waterInverseViewProjection','waterFlow','waterSlope','waterSurfaceMode'],['waterSceneDepth','waterSurfaceDepth'],1,null,Texture.BILINEAR_SAMPLINGMODE,engine);
+      ['blurAmount','gallopStrength','immersion','waterDepth','waterTime','waterOpticsWeight','waterLevel',
+        'waterEye','waterInverseViewProjection','waterFlow','waterSlope','waterSurfaceMode','waterNearPlane'],['waterSceneDepth','waterSurfaceDepth'],1,null,Texture.BILINEAR_SAMPLINGMODE,engine);
     this.postProcess.onApply=effect=>{
       effect.setFloat('blurAmount',this.amount);effect.setFloat('immersion',this.immersion);
+      effect.setFloat('gallopStrength',this.gallopStrength);
       effect.setFloat('waterDepth',this.waterDepth);
       effect.setFloat('waterTime',this.waterTime);
       this.optics.bind(effect);
@@ -102,9 +119,12 @@ export class SpeedMotionBlur {
   triggerDoubleJump():void{this.envelope.triggerDoubleJump();}
   get active():boolean{return this.attached;}
 
-  update(dt:number,sprinting:boolean,underwaterDepth?:number):void{
-    this.amount=this.envelope.update(dt,sprinting);
-    this.waterTime+=Math.min(dt,.1);
+  update(dt:number,sprinting:boolean|'gallop',underwaterDepth?:number):void{
+    const galloping=sprinting==='gallop';
+    const frame=Math.max(0,Math.min(dt,.1));
+    this.amount=this.envelope.update(frame,sprinting===true);
+    this.gallopStrength+=((galloping?1:0)-this.gallopStrength)*(1-Math.exp(-frame/(galloping?.13:.15)));
+    this.waterTime+=frame;
     if(underwaterDepth!==undefined)this.updateUnderwater(dt,underwaterDepth);
     else this.syncAttachment();
   }
@@ -124,10 +144,11 @@ export class SpeedMotionBlur {
   }
 
   private syncAttachment():void{
-    if((this.amount>=.0005||this.immersion>.001||this.optics.active)&&!this.attached){
+    const active=this.amount>=.0005||this.gallopStrength>.001||this.immersion>.001||this.optics.active;
+    if(active&&!this.attached){
       this.camera.attachPostProcess(this.postProcess);
       this.attached=true;
-    }else if(this.amount<.0005&&this.immersion<=.001&&!this.optics.active&&this.attached){
+    }else if(!active&&this.attached){
       this.camera.detachPostProcess(this.postProcess);
       this.attached=false;
     }

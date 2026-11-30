@@ -1,5 +1,5 @@
 import { applyHeadwaterRelief, HEADWATER_CATCHMENTS, HEADWATER_LAKE,
-  HEADWATER_TRIBUTARIES, headwaterLakeRadius } from './watershedHeadwaters';
+  HEADWATER_TRIBUTARIES, headwaterBasinRadius, headwaterLakeRadius } from './watershedHeadwaters';
 /** One watershed datum for terrain, water, planting and traversal (metres). */
 export const CASCADE_LAGOON={name:'Laguna de las Tres Vertientes',x:-160,z:-810,
   radiusX:170,radiusZ:135,level:24,depth:18} as const;
@@ -33,6 +33,9 @@ export const LAGOON_SPRINGS=LAGOON_CHANNELS.slice(0,3).map((route,index)=>{
 });
 const clamp=(v:number)=>Math.max(0,Math.min(1,v));
 const smooth=(a:number,b:number,v:number)=>{const t=clamp((v-a)/(b-a));return t*t*(3-2*t);};
+const snowmeltChannel=LAGOON_CHANNELS.indexOf(HEADWATER_TRIBUTARIES.find(t=>t.id==='gemelas-deshielo')!.points);
+const snowmeltLakeBlend=(routeIndex:number,radius:number)=>routeIndex===snowmeltChannel?
+  1-smooth(1.12,1.32,radius):0;
 export function inLagoonRegion(x:number,z:number):boolean{return x>-1040&&x<300&&z>-1890&&z<-315;}
 export function lagoonRadius(x:number,z:number):number{
   const l=CASCADE_LAGOON;return Math.hypot((x-l.x)/l.radiusX,(z-l.z)/l.radiusZ);
@@ -47,30 +50,151 @@ export function watershedDistance(x:number,z:number):number{
   }
   return distance;
 }
-export function lagoonChannelAt(x:number,z:number){
-  let best={distance:Infinity,level:0,width:0,dx:0,dz:1,pastEnd:0,routeIndex:-1,along:0};
-  if(!inLagoonRegion(x,z))return best;
-  for(const [routeIndex,route] of LAGOON_CHANNELS.entries()){
-    const end=route.at(-1)!,before=route.at(-2)!;
-    const pastEnd=Math.max(0,((x-end.x)*(end.x-before.x)+(z-end.z)*(end.z-before.z))/Math.hypot(end.x-before.x,end.z-before.z));
-    let along=0;
-    for(let i=1;i<route.length;i++){
-    const a=route[i-1],b=route[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
-    const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/(len*len));
-    const distance=Math.hypot(x-a.x-dx*t,z-a.z-dz*t);
-    if(distance<best.distance)best={distance,level:a.level+(b.level-a.level)*t,
-      width:a.width+(b.width-a.width)*t,dx:dx/len,dz:dz/len,pastEnd,routeIndex,along:along+len*t};
-    along+=len;
-  }}return best;
+// Round the changes of heading at survey stations and vary the width between
+// them. The source, confluences and spillway lip stay on their survey marks.
+const lerpPoint=(a:ChannelPoint,b:ChannelPoint,t:number):ChannelPoint=>({
+  x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t,level:a.level+(b.level-a.level)*t,width:a.width+(b.width-a.width)*t
+});
+export const watershedPaths=LAGOON_CHANNELS.map((route,n)=>{
+  const path:ChannelPoint[]=[route[0]];
+  let start=route[0];
+  for(let i=1;i<route.length;i++){
+    const a=route[i-1],b=route[i],next=route[i+1];
+    const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+    const out=next?Math.hypot(next.x-b.x,next.z-b.z):0;
+    const trim=Math.min(len*.20,out*.20,15);
+    const end=lerpPoint(b,a,trim/len);
+    const steps=Math.ceil(Math.hypot(end.x-start.x,end.z-start.z)/17);
+    for(let k=1;k<=steps;k++){
+      const t=k/steps,p=lerpPoint(start,end,t),envelope=Math.sin(Math.PI*t)**2;
+      const bend=p.width*.28*envelope*Math.sin(n*1.3+i+t*3.8);
+      p.x-=dz/len*bend;p.z+=dx/len*bend;
+      p.width*=1+.12*envelope*Math.cos(n+i+t*3.1);
+      path.push(p);
+    }
+    if(next){
+      start=lerpPoint(b,next,trim/out);
+      for(let k=1;k<=4;k++){
+        const t=k/4;
+        path.push(lerpPoint(lerpPoint(end,b,t),lerpPoint(b,start,t),t));
+      }
+    }
+  }
+  return path;
+});
+const channelGeometry=watershedPaths.map(path=>{
+  let along=0;
+  const segments=path.slice(1).map((b,i)=>{
+    const a=path[i],length=Math.hypot(b.x-a.x,b.z-a.z),dx=(b.x-a.x)/length,dz=(b.z-a.z)/length;
+    const segment={a,b,dx,dz,length,along,grade:(a.level-b.level)/length};
+    along+=length;return segment;
+  });
+  return {segments,last:segments[segments.length-1],
+    minX:Math.min(...path.map(p=>p.x)),maxX:Math.max(...path.map(p=>p.x)),
+    minZ:Math.min(...path.map(p=>p.z)),maxZ:Math.max(...path.map(p=>p.z))};
+});
+const emptyChannel=()=>({distance:Infinity,level:0,width:0,dx:0,dz:1,pastEnd:0,routeIndex:-1,along:0,grade:0});
+function sampleChannel(x:number,z:number,routeIndex:number){
+  const route=channelGeometry[routeIndex];
+  let nearest=Infinity,best=route.segments[0],station=0;
+  for(const s of route.segments){
+    const px=x-s.a.x,pz=z-s.a.z,t=Math.max(0,Math.min(s.length,px*s.dx+pz*s.dz));
+    const d2=(px-t*s.dx)**2+(pz-t*s.dz)**2;
+    if(d2<nearest){nearest=d2;best=s;station=t;}
+  }
+  const t=station/best.length,last=route.last;
+  const distance=Math.sqrt(nearest);
+  let level=best.a.level+(best.b.level-best.a.level)*t,width=best.a.width+(best.b.width-best.a.width)*t;
+  // A point on the hillside can be equidistant from two distant stations
+  // on the same bend. Average their elevations across the intervening spur.
+  const radius=Math.min(44,Math.max(0,distance-width*.6)*.63);
+  if(radius>1){
+    let sum=0,levels=0,widths=0;
+    for(const s of route.segments){
+      const px=x-s.a.x,pz=z-s.a.z,v=Math.max(0,Math.min(s.length,px*s.dx+pz*s.dz));
+      const diff=(px-v*s.dx)**2+(pz-v*s.dz)**2-nearest;
+      if(diff>=radius*radius)continue;
+      const weight=s.length*(1-diff/(radius*radius))**2;
+      levels+=weight*(s.a.level-s.grade*v);
+      widths+=weight*(s.a.width+(s.b.width-s.a.width)*v/s.length);sum+=weight;
+    }
+    const fade=smooth(1,6,radius);
+    level+=(levels/sum-level)*fade;width+=(widths/sum-width)*fade;
+  }
+  return {distance,level,width,dx:best.dx,dz:best.dz,
+    pastEnd:Math.max(0,(x-last.b.x)*last.dx+(z-last.b.z)*last.dz),routeIndex,along:best.along+station,grade:best.grade};
 }
-export function lagoonWaterAt(x:number,z:number):{level:number;kind:'lagoon'|'stream';distance:number;edge:number}|null{
+function channelInRange(x:number,z:number,i:number,pad:number){
+  const r=channelGeometry[i];
+  return x>=r.minX-pad&&x<=r.maxX+pad&&z>=r.minZ-pad&&z<=r.maxZ+pad;
+}
+export function lagoonChannelAt(x:number,z:number,maxDistance=Infinity){
+  let best=emptyChannel();
+  if(inLagoonRegion(x,z))for(let i=0;i<channelGeometry.length;i++){
+    if(!channelInRange(x,z,i,Math.min(maxDistance,best.distance)))continue;
+    const c=sampleChannel(x,z,i);
+    if(c.distance<=maxDistance&&c.distance<best.distance)best=c;
+  }
+  return best;
+}
+const spillwayBounds={
+  left:Math.min(...LAGOON_FALLS.map(f=>f.x-f.width-34)),right:Math.max(...LAGOON_FALLS.map(f=>f.x+f.width+34)),
+  start:Math.min(...LAGOON_FALLS.map(f=>f.z-24)),end:Math.max(...LAGOON_FALLS.map(f=>f.z+f.run+28))
+};
+/** A continuous spillway shared by the streamed terrain, swimming and the
+ * water mesh. Curves are defined in watershed metres, before regional scale. */
+export function cascadeSectionAt(x:number,z:number){
+  if(x<spillwayBounds.left||x>spillwayBounds.right||z<spillwayBounds.start||z>spillwayBounds.end)return null;
+  for(let i=0;i<LAGOON_FALLS.length;i++){
+    const f=LAGOON_FALLS[i],s=z-f.z;
+    if(s< -24||s>f.run+28||Math.abs(x-f.x)>f.width+34)continue;
+    const a=LAGOON_CHANNELS[i].at(-2)!;
+    const incoming=(f.x-a.x)/(f.z-a.z);
+    const center=f.x+incoming*Math.min(0,s)+.15*f.width*Math.sin(Math.PI*clamp(s/f.run));
+    const lateral=x-center,across=Math.abs(lateral);
+    const t=clamp((s+.8*Math.sin(lateral*.47+i)+1.3*Math.sin(lateral*.18-i))/f.run);
+    const half=f.width*(.5+.13*t)+.52*Math.sin(s*.24+i);
+    const blend=smooth(-24,-9,s)*(1-smooth(f.run+10,f.run+28,s));
+    const approach=f.top+(a.level-f.top)*clamp(-s/(f.z-a.z));
+    // Rounded crest, accelerating sheet and a short rolling toe.
+    const drop=t*t*(3-2*t);
+    const level=approach+(f.bottom-approach)*drop;
+    const lateralSlope=.15*f.width*Math.PI/f.run*Math.cos(Math.PI*t);
+    const dx=s<0?incoming:t<1?lateralSlope:0;
+    return {level,half,across,blend,t,grade:(f.top-f.bottom)*6*t*(1-t)/f.run,
+      dx:dx/Math.hypot(dx,1),dz:1/Math.hypot(dx,1),bottom:f.bottom,run:f.run,s};
+  }
+  return null;
+}
+export function lagoonWaterAt(x:number,z:number,continuousFalls=false):{level:number;kind:'lagoon'|'stream';distance:number;edge:number}|null{
   if(!inLagoonRegion(x,z))return null;
+  const fall=continuousFalls?cascadeSectionAt(x,z):null;
+  if(fall&&fall.blend>0&&fall.across<fall.half+4){
+    const upstream=smooth(-24,-9,fall.s);
+    const toe=smooth(.47,.80,fall.t)*smooth(-1,4,fall.across-fall.half);
+    const sheet=fall.level+(fall.bottom-fall.level)*toe;
+    const level=upstream<1?lagoonChannelAt(x,z).level*(1-upstream)+sheet*upstream:sheet;
+    return {level,kind:fall.s>fall.run+6?'lagoon':'stream',distance:fall.across,edge:1};
+  }
   const highLake=headwaterLakeRadius(x,z);
   if(highLake<1.02)return {level:HEADWATER_LAKE.level,kind:'lagoon',distance:highLake,edge:clamp((1.02-highLake)/.08)};
   const r=lagoonRadius(x,z);
   if(r<1.015)return {level:24,kind:'lagoon',distance:r,edge:clamp((1.015-r)/.08)};
-  const c=lagoonChannelAt(x,z);
-  if(c.pastEnd<.05&&c.distance<c.width+35)return {level:c.level,kind:'stream',distance:c.distance,edge:clamp((c.width+35-c.distance)/6)};
+  const c=lagoonChannelAt(x,z,54);
+  // An angled approach's half-plane extends sideways past the lip. Its
+  // upstream datum must never appear on the lower shore beside the chute.
+  if(continuousFalls&&c.routeIndex>=0&&c.routeIndex<LAGOON_FALLS.length&&
+      (z>=LAGOON_FALLS[c.routeIndex].z||fall&&fall.s> -12&&fall.across>=fall.half+4)){
+    return r<1.12?{level:CASCADE_LAGOON.level,kind:'lagoon',distance:r,edge:1}:null;
+  }
+  const basinRadius=headwaterBasinRadius(x,z);
+  // The true inner bank contains the tributary. Extending its level through
+  // the next ridge used to fill isolated pieces of the lower hillside.
+  const bankMargin=continuousFalls?12+23*smooth(1.55,2.0,basinRadius):35;
+  if(c.pastEnd<.05&&c.distance<c.width+bankMargin){
+    const level=c.level+(HEADWATER_LAKE.level-c.level)*snowmeltLakeBlend(c.routeIndex,basinRadius);
+    return {level,kind:'stream',distance:c.distance,edge:clamp((c.width+bankMargin-c.distance)/6)};
+  }
   return null;
 }
 /** Exclusive visual ownership prevents the legacy cell water from bridging
@@ -81,7 +205,7 @@ export function ownsLagoonWater(x:number,z:number):boolean{
 }
 /** This final local pass creates broad banks, an incised river and a deep basin.
  * Falls spill over shelves with a recess behind the falling sheet, never uphill. */
-export function applyLagoonRelief(x:number,z:number,base:number,waterFloor=-Infinity):number{
+export function applyLagoonRelief(x:number,z:number,base:number,waterFloor=-Infinity,continuousFalls=false):number{
   if(!inLagoonRegion(x,z))return base;
   let h=applyHeadwaterRelief(x,z,base);const r=lagoonRadius(x,z),l=CASCADE_LAGOON;
   if(r<1.6){
@@ -101,29 +225,46 @@ export function applyLagoonRelief(x:number,z:number,base:number,waterFloor=-Infi
     const shelf=(1-smooth(f.width*.7,f.width*.7+28,across))*
       smooth(-5,12,back)*(1-smooth(85,135,back));
     h+=(Math.max(h,f.top+3)-h)*shelf;
-    // Smooth plunge pools cut into the base of each cliff.
-    const d=Math.hypot((x-f.x)/(f.width+10),(z-f.z-f.run)/24);
-    if(d<1.3)h+=(Math.min(h,l.level-7)-h)*(1-smooth(.6,1.3,d));
   }
-  const sampled=lagoonChannelAt(x,z),c={...sampled,level:Math.max(waterFloor,sampled.level)};
-  const beforeChannel=h,endFade=1-smooth(0,12+Math.min(100,Math.max(0,c.distance-c.pastEnd-c.width)*2),c.pastEnd);
-  if(c.distance<c.width+120){
-    // Keep a dry shoulder above the water even where the original valley is
-    // lower. Fade it broadly into the hills rather than making a raised wall.
-    const crest=c.level+3+c.width*.12;
-    h+=Math.max(0,crest-h)*(1-smooth(c.width+40,c.width+120,c.distance));
-    // A deeper bed and a distinct, rounded bank contain the river. Controlling
-    // this inner profile independently of the hills also avoids sudden spikes
-    // where a steep mountain intersects the channel. Water meshes and collision
-    // support both sample this same terrain; its water level stays unchanged.
-    const tributary=c.routeIndex>=4;
-    const sourceDepth=tributary?smooth(0,24,c.along):1;
-    const bed=c.level-(tributary?1.4+c.width*.35:4+c.width*.16)*sourceDepth;
+  // Every branch has its own continuous valley. Switching the entire terrain
+  // profile to the nearest river created vertical walls on their bisectors.
+  const highLake=headwaterLakeRadius(x,z);
+  const basinRadius=headwaterBasinRadius(x,z);
+  let targetSum=0,weightSum=0,coverage=0;
+  for(let i=0;i<channelGeometry.length;i++){
+    if(!channelInRange(x,z,i,185))continue;
+    const c=sampleChannel(x,z,i),bankDistance=c.distance-c.width;
+    if(bankDistance>=168)continue;
+    const side=Math.sqrt(Math.max(0,c.distance*c.distance-c.pastEnd*c.pastEnd));
+    const end=1-smooth(0,14+Math.min(125,Math.max(0,side-c.width)*2),c.pastEnd);
+    const shore=1-smooth(65,112,bankDistance)*(1-smooth(1.1,1.45,r));
+    const influence=end*(1-smooth(20,168,bankDistance))*smooth(.85,1.06,r)*shore;
+    if(influence<=0)continue;
+    const lakeInlet=snowmeltLakeBlend(i,basinRadius);
+    const level=Math.max(waterFloor,c.level+(HEADWATER_LAKE.level-c.level)*lakeInlet),tributary=i>=4;
+    const crest=level+3+c.width*.12;
+    const bed=level-(tributary?1.4+c.width*.35+2.5*lakeInlet:4+c.width*.16)*(tributary?smooth(0,24,c.along):1);
     const channel=bed+(crest-bed)*smooth(c.width*.45,c.width+(tributary?8:14),c.distance);
-    h=channel+(h-channel)*smooth(c.width+14,c.width+52,c.distance);
+    const shoulder=Math.max(0,bankDistance-10);
+    const bankRise=.19*shoulder+.003*shoulder*shoulder;
+    // Feather the surveyed mountainside into the bank in elevation, too.
+    // A hard clamp leaves a narrow diagonal strip of the original cliff
+    // between two smooth slopes, often narrower than one terrain triangle.
+    const transition=14+bankRise*.2;
+    const bank=crest+bankRise*smooth(-transition,bankRise+transition,h-crest);
+    const target=channel+(bank-channel)*smooth(7,36,bankDistance);
+    // Around the tarn only the two actual mouths can cut below the beach.
+    const lakeBank=(i===2||i===snowmeltChannel)?smooth(-1,12,bankDistance):1;
+    const lakeInfluence=1-(1-smooth(1.0,1.53,basinRadius))*lakeBank;
+    const mask=influence*lakeInfluence;
+    const priority=mask/(1+(Math.max(0,bankDistance)/10)**4);
+    targetSum+=target*priority;weightSum+=priority;
+    coverage=Math.max(coverage,mask);
   }
-  h=beforeChannel+(h-beforeChannel)*endFade*smooth(.85,1.06,r);
+  if(weightSum>0)h+=(targetSum/weightSum-h)*coverage;
   for(const [index,f] of LAGOON_FALLS.entries()){
+    const pool=Math.hypot((x-f.x)/(f.width+10),(z-f.z-f.run)/24);
+    h+=(Math.min(h,l.level-7)-h)*(1-smooth(.45,1.2,pool));
     const back=f.z-z,approach=LAGOON_CHANNELS[index].at(-2)!;
     // The upstream throat follows the incoming bend, then meets the straight
     // fall lip. A fixed X here used to dam the diagonal Ferragrís approach.
@@ -131,10 +272,24 @@ export function applyLagoonRelief(x:number,z:number,base:number,waterFloor=-Infi
     const across=Math.abs(x-centre),half=f.width*.5;
     const lip=smooth(-4,0,back)*(1-smooth(18,36,back))*(1-smooth(half+8,half+22,across));
     if(lip>0){
-      const level=Math.max(f.top,c.level),bed=level-3.5;
+      const level=f.top+(approach.level-f.top)*clamp(back/(f.z-approach.z)),bed=level-3.5;
       const bank=bed+5.5*smooth(half*.5,half+1.5,across);
       h+=(bank-h)*lip;
     }
+  }
+  const fall=continuousFalls?cascadeSectionAt(x,z):null;
+  if(fall){
+    const bank=fall.across-fall.half;
+    const bottom=fall.level-2.1-3.6*smooth(.55,1,fall.t);
+    const ribs=1.35*Math.sin(fall.s*.23+x*.34)+.66*Math.sin(fall.s*.46-x*.29);
+    const rim=fall.level+3.0+.20*Math.max(0,bank)+ribs*smooth(-1,4,bank);
+    const plunge=smooth(.86,1,fall.t);
+    const shore=smooth(-2.8,3,bank);
+    const section=bottom+(rim-bottom)*shore;
+    // Sink the bed into the receiving pool. Outer shoulders feather into
+    // the actual hillside over tens of metres, including either bank.
+    const target=section+(Math.min(h,section)-section)*plunge;
+    h+=(target-h)*fall.blend*(1-smooth(3,28,bank));
   }
   for(const spring of LAGOON_SPRINGS.filter(s=>s.kind==='aquifer')){
     const dx=x-spring.x,dz=z-spring.z,d=Math.hypot(dx,dz);
@@ -153,8 +308,10 @@ export function applyLagoonRelief(x:number,z:number,base:number,waterFloor=-Infi
   // The regional bounding box is a CPU shortcut, not a visible cliff. Blend
   // back to the original surface before reaching any of its four boundaries.
   // Restore the upland lake's level bed after nearby rills carve their junction.
-  const highLake=headwaterLakeRadius(x,z);
-  if(highLake<.94)h=Math.min(h,HEADWATER_LAKE.level-HEADWATER_LAKE.depth*(1-smooth(.35,1,highLake)));
+  if(highLake<1.08){
+    const lakeBed=HEADWATER_LAKE.level-HEADWATER_LAKE.depth*(1-smooth(.33,1.08,highLake));
+    h+=(Math.min(h,lakeBed)-h)*(1-smooth(.78,1.08,highLake));
+  }
   const boundary=Math.min(x+1040,300-x,z+1890,-315-z);
   return base+(h-base)*smooth(0,24,boundary);
 }

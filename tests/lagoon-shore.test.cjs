@@ -16,6 +16,42 @@ const {TERRAIN_LOD_CONFIG:config}=require('../.test-build/world/terrainLod.js');
  const terrain=new TerrainStream(scene,root,{},world),water=new GeographyStream(scene,root),ocean=new OceanWater(scene),meshes=new Map();
  const report={perimeterSamples:0,waterChecks:0,lodChecks:0,maxLodError:0,maxShoreRadiusErrorMeters:0,shoreSections:0,waterMeshes:[],impacts:[]};
  const level=l.level+world.lagoon.y;
+ // Crossing the former nearest-tributary boundary used to jump up to 32 m
+ // between samples just 22 cm apart, breaking both the silhouette and the UVs.
+ for(const [x,z] of [[-232,-942],[-55,-1150],[-161,-1044],[-22,-1240]]){
+   const p=regionPoint(world.lagoon,x,z);
+   const heights=[[0,0],[.22,0],[0,.22]].map(([dx,dz])=>world.heightAt(p.x+dx,p.z+dz));
+   assert.ok(Math.max(...heights)-Math.min(...heights)<.65,'channel divides join continuously');
+ }
+ // This diagonal shoulder formerly kept a two-metre-wide slice of a cliff.
+ // Its slope jumped past 2:1 and back within one walking-grid triangle.
+ for(let x=-99;x<=-92;x+=.25){
+   const p=regionPoint(world.lagoon,x,-1123.69);
+   assert.ok(Math.abs(world.heightAt(p.x+.25,p.z)-world.heightAt(p.x-.25,p.z))<.6,
+     'rock shoulder grades across several terrain triangles');
+ }
+ const drySpur=regionPoint(world.lagoon,53.72,-1097.31);
+ assert.equal(world.waterAt(drySpur.x,drySpur.z),null,'the river cannot flood a hollow behind its bank');
+ // Sample the actual wetted triangles in alternating teeth and recesses.
+ const {HEADWATER_LAKE:tarn}=require('../.test-build/world/watershedHeadwaters.js');
+ for(const i of [0,2,6,8,10,12,14]){
+   const wet=(sector,r)=>{
+     const angle=(sector*Math.PI-.28)/10;
+     const p=regionPoint(world.lagoon,tarn.x+tarn.radiusX*r*Math.cos(angle),tarn.z+tarn.radiusZ*r*Math.sin(angle));
+     return world.waterAt(p.x,p.z)!==null;
+   };
+   assert.ok(wet(i,1.035)&&!wet(i+1,1.035)&&wet(i+1,.85),'gear shore has a flooded tooth and a dry recess');
+ }
+ for(const fall of LAGOON_FALLS){
+   let previous=Infinity,peak=0;
+   for(let s=-4;s<=fall.run+8;s+=.5){
+     const x=fall.x+.15*fall.width*Math.sin(Math.PI*Math.max(0,Math.min(1,s/fall.run)));
+     const p=regionPoint(world.lagoon,x,fall.z+s),water=world.waterAt(p.x,p.z);
+     assert.ok(water&&water.level<=previous+.03,'unbroken downhill water through the crest and toe');
+     previous=water.level;peak=Math.max(peak,world.flowAt(p.x,p.z).velocity);
+   }
+   assert.ok(peak>4,'current accelerates through the drop');
+ }
  // Entire basin perimeter, including every position of the translated grid.
  for(let angle=0;angle<Math.PI*2;angle+=Math.PI/180){
   for(const r of [.98,1.01,1.025,1.045,1.075]){
@@ -34,6 +70,35 @@ const {TERRAIN_LOD_CONFIG:config}=require('../.test-build/world/terrainLod.js');
   assert.ok(error<.2,'shoreline does not zigzag by metres between six-metre vertices');
  }
  assert.ok(report.shoreSections>40);
+ // From the Sierras the far bank is outside the 1,250 m water-sector radius.
+ // Check the rendered geometry both before the first sector and after eviction.
+ const lookout=regionPoint(world.lagoon,-145,-1390);
+ const lakePoint=(u,v)=>regionPoint(world.lagoon,l.x+l.radiusX*u,l.z+l.radiusZ*v);
+ const farBank=lakePoint(0,.90),shoreCell={cx:Math.floor(farBank.x/72),cz:Math.floor(farBank.z/72)};
+ assert.ok(Math.hypot(farBank.x-lookout.x,farBank.z-lookout.z)>1250);
+ const bounds=world.horizonLagoonAt(lookout.x,lookout.z).bounds;
+ assert.ok(world.horizonLandmarksAt(lookout.x,lookout.z).some(b=>b.every((v,i)=>v===bounds[i])),
+   'the terrain beyond the far bank belongs to the same horizon as the water');
+ water.setActiveChunks([],lookout.x,lookout.z);
+ const overview=water.lagoonHorizon.mesh;
+ const intersects=(mesh,p)=>mesh.isEnabled()&&scene.pickWithRay(
+   new Ray(new Vector3(p.x,level+5,p.z),new Vector3(0,-1,0),10),m=>m===mesh).hit;
+ for(const v of [-.90,-.60,0,.60,.90])for(const u of [-.80,-.40,0,.40,.80]){
+   if(Math.hypot(u,v)>.96)continue;
+   assert.ok(intersects(overview,lakePoint(u,v)),'continuous water before any detailed sectors load');
+ }
+ assert.ok(!intersects(overview,lakePoint(0,1.10)),'the overview stops at the far shore');
+ const completeCount=overview.getTotalIndices();
+ water.setActiveChunks([shoreCell],farBank.x,farBank.z);
+ const key=shoreCell.cx+':'+shoreCell.cz;
+ for(let i=0;i<100&&!water.meshes.has(key);i++)water.update(0,12);
+ assert.ok(intersects(water.meshes.get(key),farBank),'the detailed shoreline takes over');
+ assert.ok(!intersects(overview,farBank),'the same cell is drawn by only one water surface');
+ water.setActiveChunks([],lookout.x,lookout.z);
+ assert.equal(overview.getTotalIndices(),completeCount);
+ assert.ok(intersects(overview,farBank),'the lake recovers the distant bank in the eviction frame');
+ water.setActiveChunks([],lookout.x+8000,lookout.z);
+ assert.ok(overview.isDisposed(),'leaving the watershed releases the horizon surface');
  // The old step at the bank must be continuous even before tessellation.
  const a=applyLagoonRelief(l.x-l.radiusX*(1.025-1e-7),l.z,100,24),b=applyLagoonRelief(l.x-l.radiusX*(1.025+1e-7),l.z,100,24);
  assert.ok(Math.abs(a-b)<.00001,'no 1.5 m jump at the waterline');

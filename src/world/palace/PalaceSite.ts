@@ -4,7 +4,18 @@ import {expandX,expandZ,contractX,contractZ} from './PalaceExpansion';
 export const BRISALIA_PALACE_SITE={x:-450,z:1800,yaw:Math.PI};
 export const palaceWorld=(x:number,z:number)=>({x:BRISALIA_PALACE_SITE.x-expandX(x)*PALACE_SCALE,z:BRISALIA_PALACE_SITE.z-expandZ(z)*PALACE_SCALE});
 export const palaceLocal=(x:number,z:number)=>({x:contractX((BRISALIA_PALACE_SITE.x-x)/PALACE_SCALE),z:contractZ((BRISALIA_PALACE_SITE.z-z)/PALACE_SCALE)});
-export const PALACE_APPROACH={width:7,points:[{x:-1016.6,z:1848},{x:-800,z:1880},{x:-640,z:1910},{x:-450,z:1915},palaceWorld(0,-24)]};
+const westRoad={x:-800,z:1880},eastRoad={x:-450,z:1915};
+const roadAt=(x:number)=>({x,z:westRoad.z+(eastRoad.z-westRoad.z)*(x-westRoad.x)/(eastRoad.x-westRoad.x)});
+export const PALACE_APPROACH={width:7,points:[{x:-1016.6,z:1848},westRoad,eastRoad,palaceWorld(0,-24)]};
+/** Bearings and abutments share the survey line of the paved approach.
+ * The two anchor stations are on the crests, above the eroded river banks. */
+export const PALACE_RIVER_CROSSING={id:'puente-del-valle',name:'Puente del Valle',
+  a:roadAt(-693),b:roadAt(-581),width:PALACE_APPROACH.width,clearance:.48,approach:6,maxApproach:6,levelSpan:true};
+const approachX=PALACE_RIVER_CROSSING.approach/Math.hypot(1,(eastRoad.z-westRoad.z)/(eastRoad.x-westRoad.x));
+export const PALACE_PAVED_APPROACHES=[
+  {width:PALACE_APPROACH.width,squareEnd:true,points:[PALACE_APPROACH.points[0],westRoad,roadAt(PALACE_RIVER_CROSSING.a.x-approachX)]},
+  {width:PALACE_APPROACH.width,squareStart:true,points:[roadAt(PALACE_RIVER_CROSSING.b.x+approachX),eastRoad,PALACE_APPROACH.points.at(-1)!]}
+];
 export const PALACE_ARRIVAL=palaceWorld(7,-26);
 /** Authored garden soil is above the recessed terrain; side lawns are not. */
 export function palaceTreeGroundOffset(x:number,z:number):number{

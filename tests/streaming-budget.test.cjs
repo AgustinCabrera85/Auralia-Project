@@ -22,6 +22,16 @@ try{
   // with a deterministic clock so a slow CI machine cannot invalidate the test.
   const plants=mesh('plants');
   updateInstanceBuffer(plants,'matrix',Matrix.Translation(-999,0,0).m,16);
+  const upload=plants.thinInstanceBufferUpdated.bind(plants);
+  let writes=0;
+  plants.thinInstanceBufferUpdated=kind=>{writes++;return upload(kind);};
+  const initial=Matrix.Translation(-999,0,0).m;
+  updateInstanceBuffer(plants,'matrix',initial,16);
+  assert.equal(writes,0,'an unchanged selection does not upload the same GPU buffer');
+  updateInstanceBuffer(plants,'matrix',[],16);
+  updateInstanceBuffer(plants,'matrix',initial,16);
+  assert.equal(plants.thinInstanceCount,1,'a previously empty batch can become visible again');
+  assert.equal(writes,1);
   const v=Object.create(VegetationSystem.prototype);
   Object.assign(v,{ready:true,disposed:false,initialized:true,pending:[],sources:new Map([['plantitas1',plants]]),
     farSources:new Map(),lowSources:new Map(),canopySources:new Map(),placementMatrices:new WeakMap(),plantLods:new WeakMap(),

@@ -5,9 +5,9 @@ import { legacyGeography, type GeographicSource } from './geography/GeographicSo
 import { terrainMaterialWeightsAt, TERRAIN_MATERIAL_CONFIG,
   type TerrainMaterialConfig } from './materials/TerrainMaterial';
 import { createTerrainMaterial } from './materials/TerrainBiomeMaterial';
-import { featureTerrainTopology, terrainTileTopology } from './terrainTileTopology';
+import { contourTerrainTopology, featureTerrainTopology, terrainTileTopology } from './terrainTileTopology';
 import { TerrainHeightCache } from './TerrainHeightCache';
-import { cellAt, childrenOf, lodKey, parentOf, selectGroups, tileDistance,
+import { cellAt, childrenOf, lodKey, nearTerrainHeightAt, parentOf, selectGroups, tileDistance,
   TERRAIN_LOD_CONFIG, type TerrainCell, type TerrainLod } from './terrainLod';
 
 type Tile={cell:TerrainCell;mesh:Mesh};
@@ -147,7 +147,7 @@ export class TerrainStream {
   get approxGeometryBytes():number{
     let bytes=0;
     for(const group of [this.near,this.mid,this.far])for(const {mesh} of group.values())
-      bytes+=mesh.getTotalVertices()*40+mesh.getTotalIndices()*4;
+      bytes+=mesh.getTotalVertices()*(this.source.waterFieldAt?52:48)+mesh.getTotalIndices()*4;
     return bytes;
   }
 
@@ -156,7 +156,7 @@ export class TerrainStream {
     this.heightCache=new TerrainHeightCache((source.meshSpacing??
       TERRAIN_LOD_CONFIG.nearSize/TERRAIN_LOD_CONFIG.nearSubdivisions)/2,(x,z)=>source.heightAt(x,z));
     this.materialConfig={...TERRAIN_MATERIAL_CONFIG,...materialOptions};
-    const terrain=createTerrainMaterial(scene,this.materialConfig,!source.streamed);
+    const terrain=createTerrainMaterial(scene,this.materialConfig,!source.streamed,!!source.waterFieldAt);
     this.material=terrain.material;
     this.disposeMaterial=terrain.dispose;
     if(!source.streamed)this.createResidentCoverage();
@@ -171,7 +171,7 @@ export class TerrainStream {
     // Count CPU and GPU copies conservatively; retained meshes share materials.
     const indices=tile.mesh.getIndices();
     const indexBytes=ArrayBuffer.isView(indices)?indices.byteLength:tile.mesh.getTotalIndices()*8;
-    const bytes=tile.mesh.getTotalVertices()*48*2+indexBytes+tile.mesh.getTotalIndices()*4+4096;
+    const bytes=tile.mesh.getTotalVertices()*(this.source.waterFieldAt?52:48)*2+indexBytes+tile.mesh.getTotalIndices()*4+4096;
     if(bytes>this.retiredBudget){tile.mesh.dispose(false,false);return;}
     this.retired.set(`${lod}:${key}`,{lod,tile,bytes});this.retiredBytes+=bytes;
     while(this.retiredBytes>this.retiredBudget){
@@ -210,15 +210,24 @@ export class TerrainStream {
   private *buildTile(lod:TerrainLod,cell:TerrainCell):Generator<void,Mesh,void>{
     const tileSize=TERRAIN_LOD_CONFIG[`${lod}Size`],preserve=this.source.preserveDetail;
     const spacing=this.source.meshSpacing??TERRAIN_LOD_CONFIG.nearSize/TERRAIN_LOD_CONFIG.nearSubdivisions;
-    const {size,offsets,indices}=preserve?featureTerrainTopology(lod,(x,z,s)=>
-      preserve.call(this.source,[cell.cx*tileSize+x,cell.cz*tileSize+z,cell.cx*tileSize+x+s,cell.cz*tileSize+z+s]),spacing):terrainTileTopology(lod,spacing);
+    const west=cell.cx*tileSize,south=cell.cz*tileSize;
+    const relief=this.source.reliefAt?.([west,south,west+tileSize,south+tileSize]);
+    const interiorStep=relief?.spacing;
+    const base=preserve?featureTerrainTopology(lod,(x,z,s)=>
+      preserve.call(this.source,[west+x,south+z,west+x+s,south+z+s]),spacing,interiorStep):terrainTileTopology(lod,spacing,interiorStep);
+    const {size,offsets,indices}=relief?yield* contourTerrainTopology(base,(x,z)=>relief.contour(west+x,south+z)):base;
+    const gridHeight=(x:number,z:number)=>this.height(x,z);
     const centerX=(cell.cx+.5)*size,centerZ=(cell.cz+.5)*size;
     // Half a canonical cell also reuses derivative samples along fine edges.
     const eps=spacing/2;
     // Write directly into the final buffers: no boxed JS arrays, per-vertex
     // slices, or full-buffer copy when a streamed mesh is published.
     const positions=new Float32Array(offsets.length*3),normals=new Float32Array(offsets.length*3);
-    const colors=new Float32Array(offsets.length*4),extras=new Float32Array(offsets.length*2);
+    // The optional third biome weight keeps graded trail shoulders clear of cliff shading.
+    const extraStride=relief?3:2;
+    const colors=new Float32Array(offsets.length*4),extras=new Float32Array(offsets.length*extraStride);
+    const riverDepth=this.source.waterFieldAt?new Float32Array(offsets.length):null;
+    let highestWater=-Infinity;
     let sampled=0;
     for(const [dx,dz] of offsets){
       // Refined river tiles can be much denser than ordinary far tiles. Yield
@@ -228,7 +237,9 @@ export class TerrainStream {
       const x=cell.cx*size+dx,z=cell.cz*size+dz;
       // A shared point must have identical slope, lighting and biome weights
       // in all three LODs, independently of the interior triangle spacing.
-      const h=this.height(x,z);
+      // Extra contour points lie on the same walking triangles. In particular,
+      // a shared perimeter still matches a neighbour that has already streamed.
+      const h=index<base.offsets.length?this.height(x,z):nearTerrainHeightAt(x,z,gridHeight,spacing);
       const nx=this.height(x-eps,z)-this.height(x+eps,z);
       const nz=this.height(x,z-eps)-this.height(x,z+eps);
       const length=Math.hypot(nx,2*eps,nz);
@@ -236,19 +247,36 @@ export class TerrainStream {
       positions[p]=x-centerX;positions[p+1]=h;positions[p+2]=z-centerZ;
       normals[p]=nx/length;normals[p+1]=2*eps/length;normals[p+2]=nz/length;
       const slope=Math.hypot(nx,nz)/(2*eps);
-      const weights=this.source.weightsAt?.(x,z,h,slope)??surfaceWeightsAt(x,z,
+      const field=this.source.waterFieldAt?.(x,z);
+      if(riverDepth){
+        const river=field?.kind==='stream'||field?.kind==='river';
+        riverDepth[index]=river?field.level-h:-4;
+        if(river)highestWater=Math.max(highestWater,field.level);
+      }
+      const weights=this.source.weightsAt?.(x,z,h,slope,field)??surfaceWeightsAt(x,z,
         terrainMaterialWeightsAt(x,z,h,slope,this.materialConfig));
       const c=index*4;
       colors[c]=weights[0];colors[c+1]=weights[1];colors[c+2]=weights[2];colors[c+3]=weights[3];
-      extras[index*2]=weights[4];extras[index*2+1]=weights[5];
+      const e=index*extraStride;
+      extras[e]=weights[4];extras[e+1]=weights[5];
+      if(relief)extras[e+2]=relief.exposure(x,z);
     }
     const mesh=new Mesh(`terreno-${lod}-${cell.cx}-${cell.cz}`,this.scene);
     const data=new VertexData();
     // Match the GPU's existing float32 representation instead of retaining
     // boxed/double JS arrays per streamed tile. Topology indices remain shared.
     data.positions=positions;data.normals=normals;
-    data.colors=colors;data.uvs=extras;data.indices=indices;
+    data.colors=colors;data.indices=indices;
     data.applyToMesh(mesh);
+    mesh.setVerticesData('uv',extras,false,extraStride);
+    if(riverDepth){
+      mesh.setVerticesData('riverDepth',riverDepth,false,1);
+      const bounds=mesh.getBoundingInfo();
+      if(highestWater>bounds.maximum.y){
+        const maximum=bounds.maximum.clone();maximum.y=highestWater;
+        bounds.reConstruct(bounds.minimum,maximum);
+      }
+    }
     mesh.parent=this.parent;
     mesh.position.set(centerX,0,centerZ);
     mesh.material=this.material;
@@ -339,39 +367,47 @@ export class TerrainStream {
     this.activeBuild=null;
   }
 
-  private jobScore(job:Job,x:number,z:number,forwardX:number,forwardZ:number):number{
+  private jobScorer(x:number,z:number,forwardX:number,forwardZ:number):(job:Job)=>number{
     // Complete coverage and LOD families along the actual movement corridor
     // before scenery behind the camera. Every sibling must be ready for the
     // existing crack-free parent/children switch to publish a finer surface.
     const speed=Math.hypot(forwardX,forwardZ),reach=Math.min(216,speed*8);
-    const group=job.lod==='far'?job.cell:parentOf(job.cell);
-    const groupSize=job.lod==='near'?TERRAIN_LOD_CONFIG.midSize:TERRAIN_LOD_CONFIG.farSize;
-    for(let ahead=0;ahead<=reach;ahead+=36){
-      const px=x+(speed?forwardX/speed*ahead:0),pz=z+(speed?forwardZ/speed*ahead:0);
-      if(tileDistance(group,groupSize,px,pz)===0)
-        return -4000+ahead*6+(job.lod==='far'?0:job.lod==='mid'?100:200);
-    }
-    if(job.lod==='far'){
-      const distance=tileDistance(job.cell,TERRAIN_LOD_CONFIG.farSize,x,z);
-      // Fill visible holes before optional refinement. The off-screen ring is
-      // then completed before spending time on finer scenery away from travel.
-      return distance<=TERRAIN_LOD_CONFIG.farRadius?-1800+distance*.25:
-        -800+(distance-TERRAIN_LOD_CONFIG.farRadius)*.25;
-    }
-    const size=job.lod==='near'?TERRAIN_LOD_CONFIG.nearSize:TERRAIN_LOD_CONFIG.midSize;
-    const mx=(job.cell.cx+.5)*size-x,mz=(job.cell.cz+.5)*size-z;
-    const distance=Math.hypot(mx,mz);
-    const directionLength=Math.hypot(forwardX,forwardZ);
-    const toward=directionLength>0&&distance>0?
-      (mx*forwardX+mz*forwardZ)/(distance*directionLength):0;
-    const adjusted=distance*(1-TERRAIN_LOD_CONFIG.forwardPriority*Math.max(-1,toward));
-    const centerMid=cellAt(x,z,TERRAIN_LOD_CONFIG.midSize);
-    const centerFar=cellAt(x,z,TERRAIN_LOD_CONFIG.farSize);
-    if(job.lod==='mid'&&lodKey(parentOf(job.cell))===lodKey(centerFar))return adjusted;
-    if(job.lod==='near'&&lodKey(parentOf(job.cell))===lodKey(centerMid))return 50+adjusted;
-    if(job.lod==='mid'&&distance<TERRAIN_LOD_CONFIG.nearRadius+TERRAIN_LOD_CONFIG.farSize)
-      return 250+adjusted;
-    return (job.lod==='near'?500:1100)+adjusted;
+    // Siblings share the same corridor priority. Compute it once per group,
+    // including both neighbours when the travel line falls on a tile edge.
+    const corridor=(size:number)=>{
+      const scores=new Map<string,number>();
+      for(let ahead=0;ahead<=reach;ahead+=36){
+        const gx=(x+(speed?forwardX/speed*ahead:0))/size,gz=(z+(speed?forwardZ/speed*ahead:0))/size;
+        for(let cx=Math.ceil(gx)-1;cx<=Math.floor(gx);cx++)for(let cz=Math.ceil(gz)-1;cz<=Math.floor(gz);cz++){
+          const key=lodKey({cx,cz});if(!scores.has(key))scores.set(key,-4000+ahead*6);
+        }
+      }
+      return scores;
+    };
+    const midCorridor=corridor(TERRAIN_LOD_CONFIG.midSize),farCorridor=corridor(TERRAIN_LOD_CONFIG.farSize);
+    const centerMid=lodKey(cellAt(x,z,TERRAIN_LOD_CONFIG.midSize)),centerFar=lodKey(cellAt(x,z,TERRAIN_LOD_CONFIG.farSize));
+    return job=>{
+      const group=lodKey(job.lod==='far'?job.cell:parentOf(job.cell));
+      const priority=(job.lod==='near'?midCorridor:farCorridor).get(group);
+      if(priority!==undefined)return priority+(job.lod==='far'?0:job.lod==='mid'?100:200);
+      if(job.lod==='far'){
+        const distance=tileDistance(job.cell,TERRAIN_LOD_CONFIG.farSize,x,z);
+        // Fill visible holes before optional refinement. The off-screen ring is
+        // then completed before spending time on finer scenery away from travel.
+        return distance<=TERRAIN_LOD_CONFIG.farRadius?-1800+distance*.25:
+          -800+(distance-TERRAIN_LOD_CONFIG.farRadius)*.25;
+      }
+      const size=job.lod==='near'?TERRAIN_LOD_CONFIG.nearSize:TERRAIN_LOD_CONFIG.midSize;
+      const mx=(job.cell.cx+.5)*size-x,mz=(job.cell.cz+.5)*size-z;
+      const distance=Math.hypot(mx,mz);
+      const toward=speed>0&&distance>0?(mx*forwardX+mz*forwardZ)/(distance*speed):0;
+      const adjusted=distance*(1-TERRAIN_LOD_CONFIG.forwardPriority*Math.max(-1,toward));
+      if(job.lod==='mid'&&group===centerFar)return adjusted;
+      if(job.lod==='near'&&group===centerMid)return 50+adjusted;
+      if(job.lod==='mid'&&distance<TERRAIN_LOD_CONFIG.nearRadius+TERRAIN_LOD_CONFIG.farSize)
+        return 250+adjusted;
+      return (job.lod==='near'?500:1100)+adjusted;
+    };
   }
 
   update(x:number,z:number,forwardX=0,forwardZ=0,budgetMs:number=TERRAIN_LOD_CONFIG.generationBudgetMs):boolean{
@@ -400,14 +436,16 @@ export class TerrainStream {
     }
     this.lastX=x;this.lastZ=z;
     let generated=0;
+    let scoreJob:((job:Job)=>number)|undefined;
     while(this.pending.size&&generated<TERRAIN_LOD_CONFIG.maxGeneratedPerFrame&&performance.now()<deadline){
       // Only the best pending job is needed. Sorting the entire queue repeatedly
       // evaluated the same distance/heading scores O(n log n) times.
       let job=this.activeBuild?this.pending.get(this.activeBuild.key)!:undefined;
       if(!job){
+        scoreJob??=this.jobScorer(x,z,forwardX,forwardZ);
         let best=Infinity;
         for(const candidate of this.pending.values()){
-          const score=this.jobScore(candidate,x,z,forwardX,forwardZ);
+          const score=scoreJob(candidate);
           if(score<best&&this.jobReady(candidate)){best=score;job=candidate;}
         }
       }

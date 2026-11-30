@@ -91,14 +91,26 @@ function valueNoise(x:number,z:number,seed:number):number {
 function noise(x:number,z:number,scale:number,offset:number):number {
   return valueNoise(x/scale,z/scale,TERRAIN_CONFIG.seed+offset);
 }
-function distanceToRoute(x:number,z:number,points:readonly (readonly [number,number])[]):number {
-  let best=Infinity;
-  for(let i=1;i<points.length;i++){
-    const [ax,az]=points[i-1],[bx,bz]=points[i],dx=bx-ax,dz=bz-az;
-    const t=clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz),0,1);
-    best=Math.min(best,Math.hypot(x-ax-t*dx,z-az-t*dz));
+type RoutePoints=Route['points'];
+type RouteSegment={x:number;z:number;dx:number;dz:number;lengthSquared:number};
+const routeSegments=new WeakMap<RoutePoints,RouteSegment[]>();
+function distanceToRoute(x:number,z:number,points:RoutePoints):number {
+  let segments=routeSegments.get(points);
+  if(!segments){
+    segments=points.slice(1).map(([bx,bz],i)=>{
+      const [ax,az]=points[i],dx=bx-ax,dz=bz-az;
+      return {x:ax,z:az,dx,dz,lengthSquared:dx*dx+dz*dz};
+    });
+    routeSegments.set(points,segments);
   }
-  return best;
+  let nearestSquared=Infinity;
+  for(const s of segments){
+    const rx=x-s.x,rz=z-s.z;
+    const t=s.lengthSquared?clamp((rx*s.dx+rz*s.dz)/s.lengthSquared,0,1):0;
+    const ex=rx-t*s.dx,ez=rz-t*s.dz;
+    nearestSquared=Math.min(nearestSquared,ex*ex+ez*ez);
+  }
+  return Math.sqrt(nearestSquared);
 }
 /** Continuous masks shared by relief, vegetation and the map. */
 export function geographyMasks(x:number,z:number):{lake:number;river:number;road:number;existingRoadClearance:number}{

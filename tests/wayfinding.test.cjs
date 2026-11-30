@@ -13,9 +13,10 @@ for(const s of sites){
  assert.ok(Math.min(...BRISALIA_ROADS.map(r=>distanceToRoad(x,z,r)-r.width/2))>1,s.id+' leaves road clear');
  for(const route of s.routes)assert.ok(route.points.length>=2&&route.distance>0,s.id+' connected destination');
 }
-const central=sites.find(s=>s.id==='central'),castle=central.routes.find(r=>r.label==='Castillo');
-assert.ok(castle.points[1][0]>castle.points[0][0]&&Math.abs(castle.points[1][1]-castle.points[0][1])<.001,'Castle first turn follows east road');
-assert.ok(castle.distance>Math.hypot(castle.points.at(-1)[0]-castle.points[0][0],castle.points.at(-1)[1]-castle.points[0][1])+20,'Castle route respects the bend around buildings');
+const central=sites.find(s=>s.id==='central'),river=central.routes.find(r=>r.label==='Pasarela del Río');
+assert.ok(river.points[1][0]>river.points[0][0],'River route takes the eastern lane');
+assert.ok(river.distance>Math.hypot(river.points.at(-1)[0]-river.points[0][0],river.points.at(-1)[1]-river.points[0][1])+8,'River route follows the bends around buildings');
+assert.ok(central.routes.some(r=>r.label==='Monasterio'),'Upper lane is signposted from the market');
 const bend=sites.find(s=>s.id==='south-bend');
 for(const [i,[nativeX,nativeZ]] of [[0,[0,1]],[1,[-.699,-.715]]]){
  const r=bend.routes[i],dx=r.points[1][0]-r.points[0][0],dz=r.points[1][1]-r.points[0][1],length=Math.hypot(dx,dz);

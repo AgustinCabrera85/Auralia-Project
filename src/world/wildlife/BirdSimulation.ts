@@ -1,4 +1,4 @@
-import { BIRDS, type BirdClip, type BirdSpecies } from './BirdCatalog';
+import { BIRDS, birdId, type BirdClip, type BirdSpecies } from './BirdCatalog';
 import { planBirdFlight, sampleBirdFlight, type BirdFlightPath } from './BirdFlightPath';
 
 export type BirdPoint={x:number;y:number;z:number};
@@ -58,7 +58,7 @@ export class BirdSimulation {
     for(let i=0;i<Math.max(BIRDS.canary.count,BIRDS.swallow.count);i++){
       for(const species of ['canary','swallow'] as const){
         if(i>=Math.min(counts[species],BIRDS[species].count))continue;
-        const id=(species==='canary'?0:BIRDS.canary.count)+i;
+        const id=birdId(species,i);
         if(this.birds.some(b=>b.id===id))continue;
         let flock=this.flocks.find(f=>f.species===species);
         const site=sites.find(s=>(!flock||horizontal(s,flock.home)<70)&&

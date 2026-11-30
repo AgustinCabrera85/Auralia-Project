@@ -9,12 +9,12 @@ import { mountainRouteExcludes } from './mountainRoutes';
 import { nearTerrainSurfaceAt, terrainFootprintAt } from './terrainLod';
 import { activeGeography } from './geography/ActiveGeography';
 import { worldForestCandidates, worldForestCover, worldForestEnabled } from './geography/WorldForest';
-import { castlePlantsForChunk } from './BrisaliaCastlePlanting';
+import { castlePlantSteps } from './BrisaliaCastlePlanting';
 import { NACAR_PALACE } from './geography/NacarPalace';
 import { vegetationTouchesWater } from './geography/VegetationWater';
 import { vegetationTouchesBeach } from './geography/VegetationBeach';
 import { inBrisaliaCherryDistrict } from './BrisaliaCherryTrees';
-import { brisaliaRoadEdge, inBrisaliaFootprint } from './brisaliaLayout';
+import { BRISALIA_LANDING, BRISALIA_SCALE, brisaliaRoadEdge, inBrisaliaFootprint } from './brisaliaLayout';
 
 export const VEGETATION_CONFIG = {
   seed: 89031,
@@ -77,21 +77,21 @@ function clusterAt(x:number,z:number):number {
   return influence;
 }
 
-function densityAt(kind:VegetationKind,x:number,z:number,wetness:number,cluster:number):number {
-  const w=biomeWeightsAt(x,z);
-  const weights:Record<VegetationKind,[number,number,number,number,number,number]>={
-    // valle, bosque, sierras, humedales, costa, cumbres
-    arbolito1:[.58,.4,.12,.15,.08,.02],
-    arbolito2:[.1,.8,.08,.12,.025,.01],
-    arbolito3:[.035,.1,.025,.055,.01,.02],
-    plantitas1:[.72,.48,.12,.78,.18,.03],
-    brisaliaMargaritas:[0,0,0,0,0,0],
-    brisaliaMatorral:[0,0,0,0,0,0],
-    brisaliaYuyos:[0,0,0,0,0,0],
-    arbolitoSeco:[.01,.22,.05,.015,.005,.01],
-    tronco1:[.035,.28,.02,.035,.005,.005]
-  };
-  const d=weights[kind];
+const densityWeights:Record<VegetationKind,[number,number,number,number,number,number]>={
+  // valle, bosque, sierras, humedales, costa, cumbres
+  arbolito1:[.58,.4,.12,.15,.08,.02],
+  arbolito2:[.1,.8,.08,.12,.025,.01],
+  arbolito3:[.035,.1,.025,.055,.01,.02],
+  plantitas1:[.72,.48,.12,.78,.18,.03],
+  brisaliaMargaritas:[0,0,0,0,0,0],
+  brisaliaMatorral:[0,0,0,0,0,0],
+  brisaliaYuyos:[0,0,0,0,0,0],
+  arbolitoSeco:[.01,.22,.05,.015,.005,.01],
+  tronco1:[.035,.28,.02,.035,.005,.005]
+};
+
+function densityAt(kind:VegetationKind,x:number,z:number,w:ReturnType<typeof biomeWeightsAt>,wetness:number,cluster:number):number {
+  const d=densityWeights[kind];
   let probability=d[0]*w.valle+d[1]*w.ecos+d[2]*w.sierras+d[3]*w.nacar+d[4]*w.costa+d[5]*w.cumbres;
   if(kind==='arbolito3'){
     const special=Math.max(
@@ -108,6 +108,13 @@ function densityAt(kind:VegetationKind,x:number,z:number,wetness:number,cluster:
 
 /** Pure per-chunk distribution. Never reads the current player or load order. */
 export function vegetationForChunk(cx:number,cz:number,exclusions:readonly VegetationExclusion[]=[]):VegetationPlacement[]{
+  const work=vegetationForChunkSteps(cx,cz,exclusions);
+  let step=work.next();
+  while(!step.done)step=work.next();
+  return step.value;
+}
+
+export function *vegetationForChunkSteps(cx:number,cz:number,exclusions:readonly VegetationExclusion[]=[]):Generator<void,VegetationPlacement[]>{
   const size=MAINLAND.chunkSize,placements:VegetationPlacement[]=[];
   const world=activeGeography();
   const forest=worldForestEnabled(),forestCandidates=forest?worldForestCandidates(cx,cz):[];
@@ -123,6 +130,7 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
     const candidates=newTrees?forestCandidates.filter(p=>p.kind===kind):[];
     const count=newTrees?candidates.length:VEGETATION_CONFIG.candidatesPerChunk[kind];
     for(let i=0;i<count;i++){
+      if(i%4===0)yield;
       const seed=VEGETATION_CONFIG.seed+i*17+kinds.indexOf(kind)*1009;
       const candidate=candidates[i];
       const x=candidate?.x??(cx+hash01(cx,cz,seed+1))*size;
@@ -134,7 +142,6 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
       if(isStarterArea(x,z)||(!activeGeography()&&(geologyFaceExcludes(x,z)||insideFoliageForest(x,z)||
         mountainRouteExcludes(x,z)||!regionalAssetAllowed(kind,x,z))))continue;
       const water=activeGeography()?.source.seaLevel??MAINLAND.waterLevel;
-      const surface=nearTerrainSurfaceAt(x,z,gridHeight),h=surface.height;
       const tree=kind!=='plantitas1'&&kind!=='tronco1';
       if(tree&&world&&inBrisaliaCherryDistrict(x-world.town.x,z-world.town.z))continue;
       const variation=1+VEGETATION_CONFIG.scaleVariation*(2*(candidate?.variation??hash01(cx,cz,seed+4))-1);
@@ -146,9 +153,6 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
         if(Math.abs(tx)<600&&Math.abs(tz)<600&&
           (brisaliaRoadEdge(tx,tz)<crownRadius+1||inBrisaliaFootprint(tx,tz,crownRadius)))continue;
       }else if(mountainRouteExcludes(x,z,crownRadius))continue;
-      if(h<water+(tree?VEGETATION_CONFIG.minHeightAboveWater.trees:VEGETATION_CONFIG.minHeightAboveWater.plants))continue;
-      const inlandWater=waterSurfaceAt(x,z);
-      if(inlandWater&&h<inlandWater.level+(tree?1.7:.35))continue;
       const masks=geographyMasks(x,z);
       if(masks.road>VEGETATION_CONFIG.roadMaskLimit)continue;
       if(exclusions.some(o=>Math.hypot(x-o.x,z-o.z)<o.radius+crownRadius))continue;
@@ -156,8 +160,12 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
       const w=biomeWeightsAt(x,z);
       const wetness=clamp01(masks.lake*.7+masks.river*.55+w.nacar*.65);
       const probability=newTrees?(.015+.925*worldForestCover(x,z))*(.6+.4*cluster)*(1-.8*w.cumbres-.35*w.sierras)*
-        (world?.vegetationAt?.(x,z).trees??1):densityAt(kind,x,z,wetness,cluster);
+        (world?.vegetationAt?.(x,z).trees??1):densityAt(kind,x,z,w,wetness,cluster);
       if((candidate?.chance??hash01(cx,cz,seed+3))>=probability*dryDensity)continue;
+      const h=nearTerrainSurfaceAt(x,z,gridHeight).height;
+      if(h<water+(tree?VEGETATION_CONFIG.minHeightAboveWater.trees:VEGETATION_CONFIG.minHeightAboveWater.plants))continue;
+      const inlandWater=waterSurfaceAt(x,z);
+      if(inlandWater&&h<inlandWater.level+(tree?1.7:.35))continue;
       if(tree&&world&&vegetationTouchesBeach(world.source,x,z,crownRadius+1,gridHeight))continue;
       if(world&&vegetationTouchesWater(world,x,z,crownRadius+(tree?1.5:.4)))continue;
       const radius=tree?VEGETATION_CONFIG.obstacleRadius[kind as keyof typeof VEGETATION_CONFIG.obstacleRadius]*variation:kind==='tronco1'?.7*variation:0;
@@ -184,18 +192,26 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
     placements.push({kind:'plantitas1',x:point.x,y,z:point.z,scale,
       yaw:hash01(i,formation.seed,9)*Math.PI*2,obstacleRadius:0});
   }
-  const town=activeGeography()?.town;
-  if(town&&Math.abs((cx+.5)*size-town.x)<340&&Math.abs((cz+.5)*size-town.z)<340){
-    // Keep the village and construction plot clear; natural clusters begin at its edge.
+  const town=world?.town;
+  if(town&&cx*size<town.x+BRISALIA_LANDING.start*BRISALIA_SCALE&&(cx+1)*size>town.x-140*BRISALIA_SCALE&&
+    cz*size<town.z+326&&(cz+1)*size>town.z-143*BRISALIA_SCALE){
+    // Only the objects touching this sector can exclude its low, non-solid plants.
+    const obstacles=exclusions.filter(e=>e.excludeGrass!==false&&
+      Math.abs(e.x-(cx+.5)*size)<size/2+e.radius+3&&Math.abs(e.z-(cz+.5)*size)<size/2+e.radius+3);
     for(const [index,kind] of BRISALIA_PLANT_ASSETS.entries()){
       const count=[14,9,17][index],chance=[.46,.36,.53][index];
       for(let i=0;i<count;i++){
+        if(i%4===0)yield;
         const seed=VEGETATION_CONFIG.seed+19000+index*1009+i*17;
         const x=(cx+hash01(cx,cz,seed+1))*size,z=(cz+hash01(cx,cz,seed+2))*size;
-        const radiusFromTown=Math.hypot(x-town.x,z-town.z);
-        if(radiusFromTown>300||isStarterArea(x,z)||hash01(cx,cz,seed+3)>chance)continue;
+        const lx=x-town.x,lz=z-town.z;
+        const edge=brisaliaRoadEdge(lx,lz);
+        const inVerge=edge<7*BRISALIA_SCALE&&lz<-8*BRISALIA_SCALE;
+        if(!inVerge&&(Math.hypot(lx,lz)>300||isStarterArea(x,z)))continue;
+        const patch=clusterAt(x,z);
+        if(hash01(cx,cz,seed+3)>chance*(inVerge?1.35:.8)*(.35+.95*patch))continue;
         const masks=geographyMasks(x,z);
-        if(masks.road>VEGETATION_CONFIG.roadMaskLimit||masks.lake>.2||masks.river>.2)continue;
+        if((!inVerge&&masks.road>VEGETATION_CONFIG.roadMaskLimit)||masks.lake>.2||masks.river>.2)continue;
         const surface=nearTerrainSurfaceAt(x,z,gridHeight),h=surface.height;
         if(h<(activeGeography()?.source.seaLevel??MAINLAND.waterLevel)+.8)continue;
         const inlandWater=waterSurfaceAt(x,z);
@@ -204,16 +220,19 @@ export function vegetationForChunk(cx:number,cz:number,exclusions:readonly Veget
         if(support.maxSlope>.46||support.maxHeight-support.minHeight>.35)continue;
         const scale=VEGETATION_CONFIG.baseScale[kind]*(.85+.3*hash01(cx,cz,seed+4));
         const clearance=VEGETATION_CONFIG.crownRadius[kind]*scale;
-        if(world&&((world.vegetationClearanceAt?.(x,z)??Infinity)<clearance+.5||
-          brisaliaRoadEdge(x-town.x,z-town.z)<clearance+.5||vegetationTouchesWater(world,x,z,clearance+.4)))continue;
-        if(exclusions.some(e=>Math.hypot(x-e.x,z-e.z)<e.radius+clearance)||
+        if(edge<clearance+1.4||inBrisaliaFootprint(lx,lz,clearance+1.6)||
+          (world.vegetationClearanceAt?.(x,z)??Infinity)<clearance+.5||vegetationTouchesWater(world,x,z,clearance+.4))continue;
+        if(obstacles.some(e=>Math.hypot(x-e.x,z-e.z)<e.radius+clearance)||
           placements.some(p=>p.obstacleRadius>0&&Math.hypot(x-p.x,z-p.z)<p.obstacleRadius+clearance))continue;
         placements.push({kind,x,y:support.minHeight-.03,z,scale,
           yaw:hash01(cx,cz,seed+5)*Math.PI*2,obstacleRadius:0});
       }
     }
   }
-  for(const plant of world?castlePlantsForChunk(cx,cz,NACAR_PALACE,exclusions,gridHeight):[]){
+  const border=world?yield* castlePlantSteps(cx,cz,NACAR_PALACE,exclusions,gridHeight):[];
+  for(let i=0;i<border.length;i++){
+    if(i%4===0)yield;
+    const plant=border[i];
     const radius=VEGETATION_CONFIG.crownRadius[plant.kind]*plant.scale;
     // These plants hug the actual walls, inside the coarse castle clearing.
     if(world&&vegetationTouchesWater(world,plant.x,plant.z,radius+.4))continue;

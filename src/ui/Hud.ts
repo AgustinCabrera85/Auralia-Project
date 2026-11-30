@@ -22,9 +22,14 @@ import { MapViewport, initialMapView } from './MapViewport';
 import { icon, type HudIcon } from './HudIcons';
 import { SoundControls } from './SoundControls';
 import type { GameMusic } from '../audio/GameMusic';
+import type { DogoSignal } from '../game/WorldView';
 import './hud.css';
+import { levelProgress } from '../domain/adventure';
 
 type HudActions = {
+  horsePosition:()=>{x:number;z:number};
+  callHorse:()=>string;
+  camp:(action:'eat'|'rest'|'provisions')=>string;
   interact: () => void;
   beginBuild: (type: BuildType) => void;
   cancelBuild: () => void;
@@ -53,6 +58,14 @@ const QUEST: Record<Milestone, { number: string; title: string; detail: string; 
 
 export class Hud {
   private sound:SoundControls|null=null;
+  setDogoSignal(signal:DogoSignal|null):void{
+    const marker=document.getElementById('dogo-signal');if(!marker)return;
+    marker.hidden=!signal;if(!signal)return;
+    marker.style.left=signal.x+'%';marker.style.top=signal.y+'%';
+    marker.lastElementChild!.textContent=(signal.find?'Dogo encontró '+signal.find.toLocaleLowerCase('es'):'Dogo')+' · '+signal.distance+' m';
+    const arrow=marker.firstElementChild as HTMLElement;arrow.hidden=signal.direction===null;
+    if(signal.direction!==null)arrow.style.transform='rotate('+signal.direction+'deg)';
+  }
   attachAudio(music:GameMusic):void{this.sound?.dispose();this.sound=new SoundControls(music);}
   private abilities:AbilitiesHud|null=null;
   attachAbilities(system:AbilitySystem):void{this.abilities?.dispose();this.abilities=new AbilitiesHud(system,()=>this.close());}
@@ -80,6 +93,7 @@ export class Hud {
     document.getElementById('app')!.innerHTML = `
       <canvas id="game-canvas" aria-label="Mundo 3D de Auralia"></canvas>
       <div class="hud-root">
+        <div id="dogo-signal" class="dogo-signal" hidden aria-label="Ladrido del dogo"><i aria-hidden="true">➤</i>${icon('volume')}<span></span></div>
         <header class="topbar">
           <div class="brand"><div class="brand-icon">${icon('lantern')}</div><div><strong>AURALIA</strong><small>EL VALLE DE LOS FAROLES</small></div></div>
           <div class="region-label"><span class="region-ornament" aria-hidden="true">✦</span><div><small>EXPLORANDO</small><span id="zone-name">Brisalia</span></div><span class="region-ornament" aria-hidden="true">✦</span></div>
@@ -91,6 +105,7 @@ export class Hud {
           <div class="quest-eyebrow"><span>DIARIO DE VIAJE</span><button data-action="toggle-quest" aria-label="Contraer misión" aria-expanded="true">${icon('chevron')}</button></div>
           <div class="quest-heading"><span id="quest-icon">${icon('leaf')}</span><div><small id="quest-number">01 / 05</small><strong id="quest-title">Primeros materiales</strong><p id="quest-detail"></p></div></div>
           <div id="quest-progress" class="quest-progress"></div>
+          <button class="santi-vitals" data-panel="equip" aria-label="Vida, experiencia y provisiones de Santi"><span id="santi-level"></span><span id="santi-health"></span><progress id="health-meter" max="100" value="100" aria-label="Vida de Santi"></progress></button>
         </section>
         <div class="compass" id="compass" role="img" aria-label="Brújula" title="Orientación de la cámara">
           <div class="compass-dial" aria-hidden="true">
@@ -111,7 +126,7 @@ export class Hud {
         <div id="sound-dock" class="sound-dock" aria-label="Banda sonora"></div>
         <div class="footer-hud"><div class="inventory-tray"><div class="inventory-label">${icon('bag')}<span>MOCHILA</span></div><div id="inventory" class="inventory-items"></div></div>
           <button data-panel="equip" id="equipment-status" class="equipment-status" title="Cambiar equipo (V)">${icon('fist')}<span>Mano limpia</span><kbd>V</kbd></button>
-          <div class="key-help"><kbd>W A S D</kbd> caminar <span>·</span> <kbd>Shift</kbd> correr <span>·</span> <button data-panel="help">Ver controles</button></div></div>
+          <div class="key-help"><kbd>W A S D</kbd> caminar <span>·</span> clic izq. atacar <span>·</span> <kbd>Esc</kbd> liberar mouse <span>·</span> <button data-panel="help">Ver controles</button></div></div>
         <div id="toast" class="toast" role="status"></div>
         <div id="dialogue" class="dialogue" hidden>
           <div class="dialogue-icon">✦</div><div><strong id="dialogue-name"></strong><p id="dialogue-text"></p></div>
@@ -211,6 +226,8 @@ export class Hud {
     }
     if(element.dataset.replace){this.actions.replaceSelected(element.dataset.replace as BuildType);return;}
     const action = element.dataset.action;
+    if(action==='call-horse'){this.close();this.notify(this.actions.callHorse());return;}
+    if(action==='eat'||action==='rest'||action==='provisions'){this.notify(this.actions.camp(action));return;}
     if(action==='toggle-quest'){
       this.questTouched=true;this.setQuestCollapsed(!document.querySelector('.quest-card')!.classList.contains('is-collapsed'));
     }
@@ -258,6 +275,14 @@ export class Hud {
   private render(): void {
     const state = this.store.state;
     const stage = this.store.milestone;
+    const s=this.store.adventure, progress=levelProgress(s.xp);
+    this.text('santi-level',`Santi · Nv. ${progress.level}`);
+    this.text('santi-health',`Vida ${s.health}/${progress.maxHealth}`);
+    const meter=document.getElementById('health-meter') as HTMLProgressElement;
+    if(s.health<meter.value&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      meter.closest('button')?.animate([{backgroundColor:'#a24b39'},{backgroundColor:'transparent'}],{duration:420});
+    }
+    meter.max=progress.maxHealth;meter.value=s.health;
     const quest = QUEST[stage];
     this.text('zone-name', ZONES[state.zone].name);
     this.text('quest-number', `${quest.number} / 05`);
@@ -338,19 +363,23 @@ export class Hud {
 
   private mapMarkup(): string {
     const geography=activeGeography();
+    const horse=this.actions.horsePosition(),pin=this.projectPosition(horse.x,horse.z,'brisalia');
+    const horseMarker=`<span id="map-horse" class="horse-map-marker" role="img" aria-label="Tu caballo" title="Tu caballo" style="left:${pin.left}%;top:${pin.top}%">♞</span>`;
+    const callHorse='<button class="call-horse" data-action="call-horse">Llamar al caballo <kbd>L</kbd></button>';
     if(geography){const p=this.projectPosition(),selected=geography.destinations.find(d=>d.id===this.mapSelection)??geography.destinations[0];
       return `<p class="panel-lead">Seguí los valles, reconocé las cumbres y encontrá tu próximo destino.</p>
       <div class="map-layout regional-layout atlas-layout"><div class="atlas-shell">
         <div class="atlas-toolbar"><span>ATLAS DE AURALIA</span><div>
           <button data-atlas="out" aria-label="Alejar mapa">−</button><button data-atlas="in" aria-label="Acercar mapa">+</button>
-          <button data-atlas="reset">Continente</button><button data-atlas="player">Mi ubicación</button></div></div>
+          <button data-atlas="reset">Continente</button><button data-atlas="player">Mi ubicación</button><button data-atlas="horse">Ver caballo</button></div></div>
         <div class="map-board atlas-viewport"><div class="atlas-layer">${geography.mapMarkup(selected?.id)}
-          <span id="map-player" class="player-map-marker" style="left:${p.left}%;top:${p.top}%" title="Tu ubicación">✦</span></div>
+          ${horseMarker}<span id="map-player" class="player-map-marker" style="left:${p.left}%;top:${p.top}%" title="Tu ubicación">✦</span></div>
           <div class="atlas-north" aria-label="Norte"><span>N</span>↑</div>
           <div class="atlas-scale"><span data-atlas-scale>2 km</span><i></i></div>
         </div><div class="atlas-footer"><span>Arrastrá para recorrer · Rueda para acercar</span><span>● Lugares &nbsp; ◇ Reinos flotantes &nbsp; ✦ Vos</span></div>
       </div><div class="map-details atlas-details"><span class="micro-title">ESTÁS EN</span><h3>${this.local.region}</h3>
         <p class="atlas-coordinates">X ${Math.round(this.local.x)} · Z ${Math.round(this.local.z)}</p>
+        ${callHorse}
         ${selected?`<div class="atlas-destination"><small>DESTINO SELECCIONADO</small><strong>${selected.name}</strong><button data-landmark="${selected.id}">Viajar aquí →</button></div>`:''}
         <div class="landmark-list atlas-destinations">${this.store.state.discoveredPlaces?.includes(VOLCANIC_CAVE.id)?`<button data-landmark="${VOLCANIC_CAVE.id}"><strong>◆ ${VOLCANIC_CAVE.name}</strong><small>Caverna descubierta · Volcán Ígneo${this.store.state.discoveredPlaces.includes(VOLCANIC_CAVE.rewardId)?' · Corazón recuperado':''}</small></button>`:''}${geography.destinations.map((d,i)=>`<button data-marker="${d.id}" class="${d.id===selected?.id?'current':''}"><span>${String(i+1).padStart(2,'0')}</span><strong>${d.name}</strong></button>`).join('')}</div>
         <p class="map-hint">Seleccioná un punto del mapa o un lugar de la lista para viajar.</p>
@@ -399,11 +428,13 @@ export class Hud {
           ${territories}
           ${placeMarkers}
           ${forestMarker}
+          ${horseMarker}
           <span id="map-player" class="player-map-marker" style="left:${pos.left.toFixed(2)}%;top:${pos.top.toFixed(2)}%" title="Tu ubicación">✦</span>
         </div>
         <div class="map-details">
           <span class="micro-title">EXPLORACIÓN CONTINENTAL</span>
           <h3>${this.local.region}</h3>
+          ${callHorse}
           <p><strong>${region.realm}</strong> · ${region.id}</p>
           <p>${region.landforms.join(' · ')}</p>
           <p>Posición <strong>X ${Math.round(this.local.x)} · Z ${Math.round(this.local.z)}</strong></p>
@@ -433,12 +464,10 @@ export class Hud {
     </div>`;
   }
 
-  private projectPosition():{left:number;top:number}{
-    const geography=activeGeography();if(geography){const island=this.store.state.zone==='luciernagas'?geography.firefly:{x:0,z:0};
-      return {left:(this.local.x+island.x+7000)/140,top:(this.local.z+island.z+7000)/140};}
-    const z=this.store.state.zone==='luciernagas'?this.local.z+420:this.local.z;
-    const x=this.store.state.zone==='luciernagas'?this.local.x-210:this.local.x;
-    return mapPercent(x,z);
+  private projectPosition(x=this.local.x,z=this.local.z,zone=this.store.state.zone):{left:number;top:number}{
+    const island=zone==='luciernagas',geography=activeGeography();
+    if(geography)return {left:(x+(island?geography.firefly.x:0)+7000)/140,top:(z+(island?geography.firefly.z:0)+7000)/140};
+    return mapPercent(island?x-210:x,island?z+420:z);
   }
 
   onExplore(x:number,z:number,region:string,chunks:number):void {
@@ -451,9 +480,15 @@ export class Hud {
     const p=this.projectPosition();
     const marker=document.getElementById('map-player');
     if(marker){marker.style.left=`${p.left}%`;marker.style.top=`${p.top}%`;}
+    const horseMarker=document.getElementById('map-horse');
+    if(horseMarker){
+      const horse=this.actions.horsePosition(),pin=this.projectPosition(horse.x,horse.z,'brisalia');
+      horseMarker.style.left=pin.left+'%';horseMarker.style.top=pin.top+'%';
+    }
   }
 
   private equipmentMarkup():string{
+    const stats=this.store.adventure,level=levelProgress(stats.xp);
     const inventory=this.store.state.inventory;
     const equipped=this.store.state.equippedItem??'unarmed';
     const swordLevel=this.store.swordLevel;
@@ -469,7 +504,14 @@ export class Hud {
         {id:'hammer',description:'Martillo de construcción. Sin ataque de Q asignado.',key:'4'},
         {id:'lantern',description:'Linterna mágica. Sin ataque de Q asignado.',key:'5'}]}
     ];
-    return `<p class="panel-lead">Elegí qué lleva Santi. La espada del bosque evoluciona del nivel 1 al 4 al cumplir sus objetivos de exploración. Seleccionarla habilita sus ataques. También podés cambiar con las teclas 1–5. La barrida permanece en F.</p>
+    return `<section class="expedition-stats" aria-label="Estado de Santi">
+      <h3>Santi · Nivel ${level.level}</h3><span>${level.current} / ${level.next} EXP</span>
+      <progress value="${level.current}" max="${level.next}" aria-label="Experiencia para subir de nivel"></progress>
+      <dl><div><dt>Vida</dt><dd>${stats.health} / ${level.maxHealth}</dd></div><div><dt>Saciedad</dt><dd>${stats.food}%</dd></div><div><dt>Descanso</dt><dd>${stats.rest}%</dd></div><div><dt>Raciones</dt><dd>${stats.rations}</dd></div></dl>
+      <div class="data-actions"><button data-action="eat" ${!stats.rations?'disabled':''}>Comer una ración</button><button data-action="rest">Acampar 6 h</button><button data-action="provisions">Reponer en Brisalia</button></div>
+      <p>Una ración recupera 15 de vida y 35 de saciedad. Acampá a salvo para descansar y recuperar hasta 45 de vida. Con menos del 20% de saciedad o descanso, los golpes duelen más.</p>
+    </section>
+<p class="panel-lead">Elegí qué lleva Santi. La espada del bosque evoluciona del nivel 1 al 4 al cumplir sus objetivos de exploración. Seleccionarla habilita sus ataques. También podés cambiar con las teclas 1–5. La barrida permanece en F.</p>
       <h3 class="equipment-group-title">Poderes de los reinos</h3>
       <article class="equipment-card${this.store.hasFirePower?' selected':''}">
         <div class="equipment-icon">🔥</div><div><h4>Afinidad de fuego · ${this.store.hasFirePower?'Desbloqueada':'Sellada'}</h4>
@@ -529,9 +571,10 @@ export class Hud {
 
   private helpMarkup(): string {
     return `<p class="panel-lead">Las Doce Coronas están en desarrollo sobre el continente actual. El tamaño definitivo del mundo sigue abierto. El mapa (M) permite visitar hitos para probar los recorridos. En las entradas de Ferragrís, presioná E para explorar las galerías o salir por otro acceso.</p><div class="help-grid">
-      <article><h3>🧭 Exploración</h3><p><strong>WASD</strong> o flechas para moverte; arrastrá el ratón para girar la cámara; rueda para acercar y alejar; <strong>Shift</strong> para correr, dos pulsaciones rápidas de <strong>Shift</strong> y mantener la segunda para sprint, y <strong>Espacio</strong> para saltar o volver a saltar en el aire. Frente a una roca trepable, mantené <strong>W</strong> para subir, <strong>S</strong> para bajar, <strong>A/D</strong> para desplazarte y <strong>Espacio</strong> para soltarte.</p></article>
-      <article><h3>⚔️ Acciones de Santi</h3><p>Abrí <strong>Equipo (V)</strong> o usá <strong>1–5</strong> para elegir mano limpia, espada o herramienta. <strong>Q</strong> alterna las patadas a mano limpia o los ataques de espada si está seleccionada. <strong>F</strong> ejecuta la barrida y <strong>R</strong> el roll. Las patadas no trasladan al personaje; el roll conserva la dirección con la que empezó. Patadas, barrida y rolls deben terminar antes de repetirse. Tras una caída muy alta, Santi hace automáticamente el roll de aterrizaje.</p></article>
+      <article><h3>🧭 Exploración</h3><p><strong>WASD</strong> o flechas para moverte. Hacé clic en el mundo para capturar el mouse; después, movelo para girar la cámara sin mantener ningún botón. <strong>Esc</strong> libera el cursor y otro clic vuelve al juego. Los paneles y la construcción liberan el cursor automáticamente. Usá la rueda para acercar y alejar; <strong>Shift</strong> para correr, dos pulsaciones rápidas de <strong>Shift</strong> y mantener la segunda para sprint, y <strong>Espacio</strong> para saltar o volver a saltar en el aire. Frente a una roca trepable, mantené <strong>W</strong> para subir, <strong>S</strong> para bajar, <strong>A/D</strong> para desplazarte y <strong>Espacio</strong> para soltarte.</p></article>
+      <article><h3>⚔️ Acciones de Santi</h3><p>Abrí <strong>Equipo (V)</strong> o usá <strong>1–5</strong> para elegir mano limpia, espada o herramienta. El <strong>clic izquierdo</strong> encadena las patadas a mano limpia o los ataques de espada si está seleccionada. <strong>Q</strong> también ataca en el suelo y ejecuta la patada aérea durante el primer salto. <strong>F</strong> ejecuta la barrida y <strong>R</strong> el roll. Las patadas no trasladan al personaje; el roll conserva la dirección con la que empezó. Patadas, barrida y rolls deben terminar antes de repetirse. Tras una caída muy alta, Santi hace automáticamente el roll de aterrizaje.</p></article>
       <article><h3>🌿 Poderes</h3><p><strong>H</strong> abre selección y requisitos; <strong>X</strong> activa el especial y <strong>T</strong> solicita el definitivo independiente. <strong>Esc</strong> cancela. Las raíces requieren la espada equipada y siguen sus cuatro niveles. La llamarada se aprende en el cristal sagrado del Reino Ígneo y se lanza desde suelo firme, con cualquier equipo. Cancelar antes del compromiso no consume enfriamiento; después lo conserva. Definitivo y vuelo permanecen pendientes.</p></article>
+      <article><h3>♞ Caballo</h3><p>Presioná <strong>L</strong> en un claro del continente para llamar al caballo. Abrí el mapa con <strong>M</strong> y elegí <strong>Ver caballo</strong> para encontrarlo. A su lado, <strong>E</strong> te permite montar o bajar.</p></article>
       <article><h3>🪵 Recolección</h3><p>Acercate a árboles con marcador, rocas y cristales, y presioná <strong>E</strong>. Los recursos reaparecen después de unos segundos.</p></article>
       <article><h3>⚒️ Fabricación</h3><p>Presioná <strong>C</strong>, elegí una receta y usá los materiales que reuniste. Fabricá primero el martillo.</p></article>
       <article><h3>🏡 Construcción</h3><p>Presioná <strong>B</strong>, elegí una pieza y caminá al Claro del Hogar. Click para colocar; R para girar y Esc para cancelar.</p></article>

@@ -11,7 +11,7 @@ const {GrassSectorSystem}=require('../.test-build/world/grass/GrassSectorSystem.
 const {setActiveGeography}=require('../.test-build/world/geography/ActiveGeography.js');
 const {WorldStudioSource}=require('../.test-build/world/geography/WorldStudioSource.js');
 const {PlayableWorld}=require('../.test-build/world/geography/PlayableWorld.js');
-const {BRISALIA_BUILDINGS,BRISALIA_PATHS,BRISALIA_SCALE,brisaliaRoadEdge,inBrisaliaFootprint}=require('../.test-build/world/brisaliaLayout.js');
+const {BRISALIA_BENCHES,BRISALIA_BUILDINGS,BRISALIA_CARPENTRY,BRISALIA_PATHS,BRISALIA_SCALE,brisaliaRoadEdge,inBrisaliaFootprint}=require('../.test-build/world/brisaliaLayout.js');
 function loader(scene){const material=new PBRMaterial('test-grass',scene);return Promise.resolve(['short','medium','tall','flower'].map(name=>{
  const mesh=new Mesh('grass_'+name,scene),d=new VertexData();d.positions=[-.1,0,0,.1,0,0,0,1,0];d.normals=[0,0,1,0,0,1,0,0,1];d.indices=[0,1,2];d.colors=[.08,.28,.045,1,.08,.28,.045,1,.29,.61,.14,1];d.applyToMesh(mesh);mesh.material=material;return mesh;
 }));}
@@ -118,6 +118,9 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
     const x=p.x-real.town.x,z=p.z-real.town.z;
     assert.equal(inBrisaliaFootprint(x,z,.89),false,'no plants in buildings or castle courtyard');
     assert.ok(brisaliaRoadEdge(x,z)>=1.1,'clear streets, plaza and door approaches');
+    const mx=x/BRISALIA_SCALE,mz=z/BRISALIA_SCALE;
+    assert.ok(!BRISALIA_BENCHES.some(b=>Math.abs(mx-b.x)<3.2&&Math.abs(mz-b.z)<1.6),'clear benches and pots');
+    assert.ok(Math.abs(mx-BRISALIA_CARPENTRY.x)>=3.1||Math.abs(mz-BRISALIA_CARPENTRY.z)>=2.3,'clear workshop');
     assert.ok(p.matrix[5]>=GRASS_HEIGHT.min&&p.matrix[5]<=GRASS_HEIGHT.max,'village keeps the original tall grass');
     townGrass.push(p);
    }
@@ -127,7 +130,7 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
  assert.ok(townGrass.some(p=>Math.hypot(p.x-real.town.x,p.z-real.town.z)<145),'old town-wide mask no longer erases verges');
  for(const path of BRISALIA_PATHS)for(const [x,z] of path.points)
   assert.ok(brisaliaRoadEdge(x,z)<0,'all entry connections share the street mask');
- assert.equal(BRISALIA_BUILDINGS.length,28);
+ assert.equal(BRISALIA_BUILDINGS.length,27,'the Nácar castle occupies a separate site');
  // Inspect the shipped PNG bytes: Canvas serialization used to erase transparent RGB,
  // which brought black outlines back in the GPU's filtered mip levels.
  const png=await fs.readFile('public/assets/grass/grass-sprites.png'),idat=[];

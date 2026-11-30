@@ -2,7 +2,7 @@ import { AnimationGroup, AssetContainer, TransformNode, type AbstractMesh, type 
 import { GLTFLoaderAnimationStartMode } from '@babylonjs/loaders/glTF/glTFFileLoader.js';
 import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
 import { loadGpuAssetContainerAsync } from '../GpuAssets';
-import { BIRDS, BIRD_CLIPS, type BirdClip, type BirdSpecies } from './BirdCatalog';
+import { BIRDS, BIRD_CLIPS, birdId, type BirdClip, type BirdSpecies } from './BirdCatalog';
 import { BirdSimulation, type BirdAgent, type BirdPoint } from './BirdSimulation';
 import { BirdHabitatScanner, type BirdWorld } from './BirdHabitat';
 
@@ -52,7 +52,22 @@ export class BirdFlockSystem {
     }
   }
 
-  private createVisual(b:BirdAgent):Visual|null{
+  /** Clone the bounded flock during the existing loading screen. A new
+   * habitat only positions and animates the already resident rigs. */
+  async prepareVisuals(nextFrame:()=>Promise<void>):Promise<void>{
+    await this.ready;
+    for(const species of this.assets.keys()){
+      for(let i=0;i<this.counts[species];i++){
+        if(this.disposed)return;
+        const id=birdId(species,i);
+        if(this.visuals.has(id))continue;
+        this.createVisual({id,species});
+        await nextFrame();
+      }
+    }
+  }
+
+  private createVisual(b:Pick<BirdAgent,'id'|'species'>):Visual|null{
     const asset=this.assets.get(b.species);if(!asset)return null;
     const prefix=`bird:${b.species}:${b.id}:`;
     // Babylon clones skeletons AND morph managers and retargets every animation channel.
@@ -72,11 +87,12 @@ export class BirdFlockSystem {
     }
     const clips=new Map<BirdClip,AnimationGroup>();
     for(const group of entries.animationGroups){group.stop();clips.set(group.name.slice(prefix.length) as BirdClip,group);}
+    root.setEnabled(false);
     const visual={root,entries,clips,meshes,weights:new Map<BirdClip,number>(),paused:false,age:0};
     this.visuals.set(b.id,visual);return visual;
   }
 
-  update(dt:number,frame:BirdFrame):void{
+  update(dt:number,frame:BirdFrame,habitatBudgetMs=2):void{
     if(this.disposed)return;
     this.active=frame.active;
     if(!frame.active||frame.paused){
@@ -95,8 +111,9 @@ export class BirdFlockSystem {
     }
     if(this.origin&&Math.hypot(frame.focus.x-this.origin.x,frame.focus.z-this.origin.z)>115){
       this.parkVisuals();this.simulation.clear();this.origin=null;this.habitat.reset();
+      return;
     }
-    this.habitat.update(dt,frame.focus);
+    this.habitat.update(dt,frame.focus,habitatBudgetMs);
     // A completed habitat scan or newly loaded species can add canopy occupants.
     // Empty grassland/shorelines never fabricate an airborne fallback population.
     if(this.assets.size&&(this.populationRevision!==this.habitat.revision||this.populationAssets!==this.assets.size)){

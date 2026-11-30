@@ -45,12 +45,11 @@ export class BirdHabitatScanner implements BirdHabitat {
   revision=0;
   readonly ground:(x:number,z:number)=>number;
   readonly water:(x:number,z:number)=>number|null;
-  private pending:BirdPoint[]=[];
+  private scan:Generator<void,void>|null=null;
   private staged:BirdSite[]=[];
   private stagedObstacles:BirdObstacle[]=[];
   private focus:BirdPoint={x:Infinity,y:0,z:Infinity};
   private timer=0;
-  private scanning=false;
   private individualTrees=new WeakMap<object,ReturnType<typeof treePerchGeometry>>();
   private groundCache=new Map<string,number>();
   private waterCache=new Map<string,number|null>();
@@ -79,30 +78,40 @@ export class BirdHabitatScanner implements BirdHabitat {
     };
   }
   allowed(x:number,z:number):boolean{return this.world.habitatAllowed?.(x,z)??true;}
-  reset():void{this.sites=[];this.obstacles=[];this.pending=[];this.staged=[];this.stagedObstacles=[];this.scanning=false;this.focus.x=Infinity;this.timer=0;this.groundCache.clear();this.waterCache.clear();this.revision++;}
+  reset():void{this.sites=[];this.obstacles=[];this.scan=null;this.staged=[];this.stagedObstacles=[];this.focus.x=Infinity;this.timer=0;this.groundCache.clear();this.waterCache.clear();this.revision++;}
 
-  update(dt:number,focus:BirdPoint):void{
-    const start=performance.now();
+  update(dt:number,focus:BirdPoint,budgetMs=2):void{
     this.timer-=dt;
-    if(!this.pending.length&&(this.timer<=0||Math.hypot(focus.x-this.focus.x,focus.z-this.focus.z)>18))this.begin(focus);
-    for(let i=0;i<18&&this.pending.length;i++){
-      this.sample(this.pending.shift()!);
-      if(performance.now()-start>=2)break;
+    if(budgetMs<=0)return;
+    if(this.scan&&Math.hypot(focus.x-this.focus.x,focus.z-this.focus.z)>100)this.reset();
+    if(!this.scan&&(this.timer<=0||Math.hypot(focus.x-this.focus.x,focus.z-this.focus.z)>18)){
+      this.focus={...focus};this.timer=5;
+      this.scan=this.scanHabitat(this.focus);
     }
-    if(!this.pending.length&&this.scanning){this.sites=this.staged;this.obstacles=this.stagedObstacles;this.staged=[];this.scanning=false;this.revision++;}
+    const deadline=performance.now()+budgetMs;
+    for(let i=0;i<18&&this.scan&&performance.now()<deadline;i++){
+      if(this.scan.next().done){
+        this.sites=this.staged;this.obstacles=this.stagedObstacles;this.staged=[];this.scan=null;this.revision++;
+      }
+    }
   }
 
-  private begin(focus:BirdPoint):void{
-    this.focus={...focus};this.timer=5;this.staged=[];this.stagedObstacles=[];this.scanning=true;
+  private *scanHabitat(focus:BirdPoint):Generator<void,void>{
+    this.staged=[];this.stagedObstacles=[];
     this.groundCache.clear();this.waterCache.clear();
     for(const tree of this.world.trees(focus.x,focus.z,100)){
       this.stagedObstacles.push(tree.obstacle);
       tree.perches.forEach((p,i)=>{if(this.allowed(p.x,p.z))
         this.staged.push({...p,id:`${tree.id}:${i}`,kind:'tree',canopy:tree.canopy!==false});});
     }
+    yield;
+    // Streaming can add or remove meshes while the scan is suspended.
+    const meshes=this.scene.meshes.slice();
+    let visited=0;
     // Harvestable trees are ordinary instances and inherit their resource node's visibility.
-    for(const mesh of this.scene.meshes){
-      if(!mesh.metadata?.treeVisual||!mesh.isEnabled()||!mesh.isVisible)continue;
+    for(const mesh of meshes){
+      if(++visited%128===0)yield;
+      if(!mesh.metadata?.treeVisual||mesh.isDisposed()||!mesh.isEnabled()||!mesh.isVisible)continue;
       mesh.computeWorldMatrix();const center=mesh.getBoundingInfo().boundingBox.centerWorld;
       if(Math.hypot(center.x-focus.x,center.z-focus.z)>100)continue;
       const source=('sourceMesh' in mesh?mesh.sourceMesh:mesh) as Mesh;
@@ -117,24 +126,39 @@ export class BirdHabitatScanner implements BirdHabitat {
           canopy:!/Seco|Dead|Stump/i.test(mesh.metadata.assetId??'')});});
     }
     // Authored roofs, fences and construction geometry. Excludes vegetation/grass templates and actors.
-    const solids=this.scene.meshes.filter(m=>m.isEnabled()&&m.isVisible&&m.getTotalVertices()>0&&
-      !m.hasThinInstances&&(m.metadata?.buildingId&&m.metadata?.buildingCollision!==false||m.metadata?.structureId));
-    for(const mesh of solids){
+    let perchCount=0;
+    for(const mesh of meshes){
+      if(++visited%128===0)yield;
+      const data=mesh.metadata;
+      if(!(data?.buildingId&&data.buildingCollision!==false||data?.structureId)||
+        mesh.isDisposed()||!mesh.isEnabled()||!mesh.isVisible||mesh.hasThinInstances||mesh.getTotalVertices()===0)continue;
       mesh.computeWorldMatrix();const box=mesh.getBoundingInfo().boundingBox,a=box.minimumWorld,b=box.maximumWorld;
       const x=(a.x+b.x)*.5,z=(a.z+b.z)*.5;
       if(Math.hypot(x-focus.x,z-focus.z)>110||b.y<focus.y-30)continue;
       this.stagedObstacles.push({id:`solid:${mesh.uniqueId}`,minX:a.x,maxX:b.x,minZ:a.z,maxZ:b.z,top:b.y});
-      if(this.staged.filter(s=>s.kind==='perch').length>=24)continue;
+      if(perchCount>=24)continue;
       const hit=new Ray(new Vector3(x,b.y+.2,z),Vector3.Down(),b.y-a.y+.4).intersectsMesh(mesh,false);
-      if(this.allowed(x,z)&&hit.pickedPoint&&Math.abs(hit.getNormal(true)?.y??0)>.65&&hit.pickedPoint.y>this.ground(x,z)+.8)
+      if(this.allowed(x,z)&&hit.pickedPoint&&Math.abs(hit.getNormal(true)?.y??0)>.65&&hit.pickedPoint.y>this.ground(x,z)+.8){
         this.staged.push({id:`solid:${mesh.uniqueId}`,kind:'perch',x,y:hit.pickedPoint.y,z});
+        perchCount++;
+      }
+      yield;
     }
+    // Publish the canopy at the current position before scanning for food. At
+    // sprint speed distant perches may already be behind the player by then.
+    // Keep nearby foraging sites from the last completed scan in the interim.
+    this.sites=this.staged.concat(this.sites.filter(site=>site.kind!=='tree'&&site.kind!=='perch'&&
+      (site.x-focus.x)**2+(site.z-focus.z)**2<=80**2));
+    this.obstacles=this.stagedObstacles;this.revision++;
     // A world-anchored grid keeps IDs stable as the player and streaming window move.
     const cx=Math.round(focus.x/8)*8,cz=Math.round(focus.z/8)*8;
+    const grid:BirdPoint[]=[];
     for(let dz=-80;dz<=80;dz+=8)for(let dx=-80;dx<=80;dx+=8){
-      if(dx*dx+dz*dz<=80*80)this.pending.push({x:cx+dx,y:0,z:cz+dz});
+      if(dx*dx+dz*dz<=80*80)grid.push({x:cx+dx,y:0,z:cz+dz});
     }
-    this.pending.sort((a,b)=>Math.hypot(a.x-focus.x,a.z-focus.z)-Math.hypot(b.x-focus.x,b.z-focus.z));
+    const distanceSq=(p:BirdPoint)=>(p.x-focus.x)**2+(p.z-focus.z)**2;
+    grid.sort((a,b)=>distanceSq(a)-distanceSq(b));
+    for(const point of grid){yield;this.sample(point);}
   }
 
   private blocked(x:number,z:number,y:number):boolean{

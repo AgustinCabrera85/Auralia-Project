@@ -2,6 +2,7 @@ import { AbstractMesh, Camera, Color4, DepthRenderer, DynamicTexture, Effect, Ma
   Texture, Vector2, Vector3, RegisterDepthRendererSceneComponent } from '@babylonjs/core';
 import '@babylonjs/core/Shaders/depth.vertex.js';
 import '@babylonjs/core/Shaders/depth.fragment.js';
+import { WATER_INTERFACE_GLSL } from './InlandWaterSurface';
 
 /** Shared air/water boundary, independent of the identity or location of a lake.
  * Opaque depth includes skinned characters, instances and terrain. Transparent
@@ -10,17 +11,37 @@ export const WATER_OPTICS_GLSL=`
 uniform sampler2D waterSceneDepth;
 uniform sampler2D waterSurfaceDepth;
 uniform float waterSurfaceMode;
+uniform float waterNearPlane;
 uniform mat4 waterInverseViewProjection;
 uniform vec3 waterEye;
 uniform float waterLevel;
 uniform float waterOpticsWeight;
 uniform vec2 waterFlow;
 uniform vec2 waterSlope;
+${WATER_INTERFACE_GLSL}
 vec3 waterPositionAtDepth(vec2 uv,float z){
   vec4 p=waterInverseViewProjection*vec4(uv*2.0-1.0,z*2.0-1.0,1.0);
   return p.xyz/p.w;
 }
 vec3 waterWorldPosition(vec2 uv){return waterPositionAtDepth(uv,texture2D(waterSceneDepth,uv).r);}
+// A grazing triangle that spans the eye can rasterize with very inaccurate
+// interpolated depth. Use the local tangent for nearby hits inside its mask.
+float surfaceDistance(vec2 uv,float eyeDepth){
+  vec3 nearOffset=waterPositionAtDepth(uv,0.0)-waterEye;
+  float axial=abs(texture2D(waterSurfaceDepth,uv).r);
+  float rise=nearOffset.y-dot(nearOffset.xz,waterSlope);
+  float fraction=abs(rise)>.000001?eyeDepth/rise:-1.0;
+  float nearLength=length(nearOffset);
+  if(axial>0.0){
+    float measured=nearLength*axial/waterNearPlane;
+    if(fraction<0.0)return measured;
+    float tangent=nearLength*fraction;
+    return mix(measured,tangent,nearWaterCrossing(eyeDepth,tangent));
+  }
+  // A missing pixel is air unless the known local waterline lies between the
+  // lens and the near plane, where the rasterizer cannot write any depth.
+  return fraction>=0.0&&fraction<=1.0?nearLength*fraction:-1.0;
+}
 vec2 waterRefractedUV(vec2 uv){
   if(waterOpticsWeight<=0.0)return uv;
   vec3 end=waterWorldPosition(uv);
@@ -31,10 +52,9 @@ vec2 waterRefractedUV(vec2 uv){
   if(a<=0.0||b>=0.0)return uv;
   vec3 hit=mix(waterEye,end,a/max(a-b,.00001));
   if(waterSurfaceMode>.5){
-    float surface=texture2D(waterSurfaceDepth,uv).r;
-    if(surface>=.999999)return uv;
-    hit=waterPositionAtDepth(uv,surface);
-    if(length(hit-waterEye)>=length(end-waterEye))return uv;
+    float crossing=surfaceDistance(uv,a);
+    if(crossing<0.0||crossing>=length(end-waterEye))return uv;
+    hit=waterEye+normalize(end-waterEye)*crossing;
   }
   vec2 p=hit.xz*.35-waterFlow*waterTime*.3;
   vec2 ripple=vec2(sin(p.y*1.7+p.x*.6+waterTime*.7),sin(p.x*1.3-p.y*.4-waterTime*.6));
@@ -47,14 +67,17 @@ vec3 throughWater(vec3 colour,vec2 uv){
   float a=waterLevel-waterEye.y;
   float b=waterLevel+dot(end.xz-waterEye.xz,waterSlope)-end.y;
   float localWeight=waterOpticsWeight;
+  float total=length(end-waterEye),crossing=-1.0;
+  if(waterSurfaceMode>.5)crossing=surfaceDistance(uv,a);
   if(a<=0.0){
     // The opaque-depth pass is local (100 m). For oceans as well as rivers,
     // its clear depth is missing information, not a submerged far-plane point.
     // Otherwise stepping into shallow water paints blue bands over dry coasts.
-    if(texture2D(waterSceneDepth,uv).r>=.999999)return colour;
-    // Fade before the depth culling boundary, including large terrain tiles
-    // whose bounds intersect the pass but extend beyond its useful range.
-    localWeight*=1.0-smoothstep(60.0,90.0,length(end-waterEye));
+    float opaque=texture2D(waterSceneDepth,uv).r<.999999?1.0-smoothstep(60.0,90.0,total):0.0;
+    // A known nearby crossing still has a water column in front of a distant
+    // bed, even when the opaque depth pass culled that bed.
+    float nearInterface=crossing>=0.0?nearWaterCrossing(a,crossing):0.0;
+    localWeight*=max(opaque,nearInterface);
     if(localWeight<=0.0)return colour;
   }
   // Intersect the view segment with the surface. The air part never acquires
@@ -67,10 +90,8 @@ vec3 throughWater(vec3 colour,vec2 uv){
   if(waterSurfaceMode>.5){
     // Use the streamed water's actual footprint and descending profile. An
     // infinite tangent plane floods distant dry banks at elevated springs.
-    float surface=texture2D(waterSurfaceDepth,uv).r;
-    float total=length(end-waterEye),path=0.0;
-    if(surface<.999999){
-      float crossing=length(waterPositionAtDepth(uv,surface)-waterEye);
+    float path=0.0;
+    if(crossing>=0.0){
       path=a>0.0?min(total,crossing):max(0.0,total-crossing);
     }else if(a>0.0)path=total;
     metres=min(90.0,path);
@@ -143,7 +164,7 @@ export class WaterOptics {
     if(!this.depth)return;
     const scene=this.camera.getScene(),map=this.depth.getDepthMap();
     if(this.surfaceMode&&!this.surfaceDepth){
-      this.surfaceDepth=new DepthRenderer(scene,1,this.camera,true,Texture.NEAREST_SAMPLINGMODE,false,'agua-interfaz-optica');
+      this.surfaceDepth=new DepthRenderer(scene,1,this.camera,false,Texture.NEAREST_SAMPLINGMODE,true,'agua-interfaz-optica');
       this.surfaceDepth.forceDepthWriteTransparentMeshes=true;
       this.surfaceDepth.getDepthMap().getCustomRenderList=(_layer,list,length)=>{
         this.surfaces.length=0;
@@ -178,6 +199,7 @@ export class WaterOptics {
   bind(effect:Effect):void{
     effect.setFloat('waterOpticsWeight',this.ready?this.weight:0);
     effect.setFloat('waterLevel',this.level);
+    effect.setFloat('waterNearPlane',this.camera.minZ);
     effect.setVector3('waterEye',this.camera.globalPosition);
     effect.setMatrix('waterInverseViewProjection',this.inverse);
     effect.setVector2('waterFlow',this.flow);

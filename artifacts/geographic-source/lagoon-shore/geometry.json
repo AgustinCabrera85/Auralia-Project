@@ -1,8 +1,8 @@
 {
   "perimeterSamples": 1805,
-  "waterChecks": 497,
+  "waterChecks": 425,
   "lodChecks": 225,
-  "maxLodError": 2.842170943040401e-14,
+  "maxLodError": 0.0000014342959033797342,
   "maxShoreRadiusErrorMeters": 0.006418519317984207,
   "shoreSections": 80,
   "waterMeshes": [
@@ -10,13 +10,13 @@
       "x": -2936,
       "z": -827,
       "lod": "near",
-      "triangles": 785
+      "triangles": 805
     },
     {
       "x": -2936,
       "z": -827,
       "lod": "far",
-      "triangles": 785
+      "triangles": 805
     },
     {
       "x": -2966,
@@ -34,37 +34,37 @@
       "x": -2947.4239246364523,
       "z": -1240.230552079488,
       "lod": "near",
-      "triangles": 945
+      "triangles": 745
     },
     {
       "x": -2947.4239246364523,
       "z": -1240.230552079488,
       "lod": "far",
-      "triangles": 945
+      "triangles": 745
     },
     {
       "x": -2701.0239246364526,
       "z": -1321.6305520794879,
       "lod": "near",
-      "triangles": 833
+      "triangles": 890
     },
     {
       "x": -2701.0239246364526,
       "z": -1321.6305520794879,
       "lod": "far",
-      "triangles": 833
+      "triangles": 890
     },
     {
       "x": -2432.6239246364526,
       "z": -1266.630552079488,
       "lod": "near",
-      "triangles": 909
+      "triangles": 806
     },
     {
       "x": -2432.6239246364526,
       "z": -1266.630552079488,
       "lod": "far",
-      "triangles": 909
+      "triangles": 806
     }
   ],
   "impacts": [

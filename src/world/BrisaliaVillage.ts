@@ -1,8 +1,8 @@
-import { LoadAssetContainerAsync, Material, Matrix, Mesh, Quaternion, Ray, Scene,
+import { Color3, LoadAssetContainerAsync, Material, Matrix, Mesh, PBRMaterial, Quaternion, Ray, Scene,
   TransformNode, Vector3, VertexData } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
 import '@babylonjs/loaders/glTF/2.0/Extensions/EXT_texture_webp.js';
-import { BRISALIA_BUILDINGS, CASTLE_BUILDING, BRISALIA_SCALE, brisaliaRoadEdge, inBrisaliaFootprint,
+import { BRISALIA_BUILDINGS, BRISALIA_LANDING, CASTLE_BUILDING, BRISALIA_SCALE, brisaliaRoadEdge, inBrisaliaFootprint,
   type BrisaliaBuilding } from './brisaliaLayout';
 import { createVillageRoadMaterial } from './materials/VillageRoadMaterial';
 import { BrisaliaCastleIvy } from './BrisaliaCastleIvy';
@@ -11,6 +11,9 @@ import { BrisaliaEntranceLanterns, entranceLampMount } from './BrisaliaEntranceL
 import { shareTextureSourceBuffers } from './SharedTextureBuffers';
 import { gpuAssetUrl, gpuBuildingResourceUrl } from './GpuAssets';
 import { repairWoodSolids } from './RepairWoodSolids';
+import { fitBrisaliaFacade } from './BrisaliaFacade';
+import { createBrisaliaStreetFurniture } from './BrisaliaStreetFurniture';
+import { createBrisaliaRiverFish } from './BrisaliaRiverFish';
 import { BrisaliaFountain } from './BrisaliaFountain';
 import { StaticVerticalIndex } from './StaticVerticalIndex';
 import { CASTLE_ENTRIES, castleEntryGeometry, castleEntryHeight, type CastleEntry } from './CastleEntryGeometry';
@@ -24,20 +27,28 @@ export class BrisaliaVillage {
   readonly ready:Promise<void>;
   readonly lanterns:BrisaliaEntranceLanterns;
   readonly fountain:BrisaliaFountain;
+  readonly riverFish:ReturnType<typeof createBrisaliaRiverFish>;
   private disposed=false;
   private roads:Mesh|null=null;
   private castleIvy:BrisaliaCastleIvy|null=null;
   private readonly buildingHeights=new Map<string,number>();
   private readonly rainCells=new Map<string,Mesh[]>();
   private readonly solids:Mesh[]=[];
+  private readonly streetFurniture:ReturnType<typeof createBrisaliaStreetFurniture>;
   private readonly verticalIndices=new Map<Mesh,StaticVerticalIndex>();
   private readonly entryFloors:{kind:CastleEntry;mesh:Mesh;inverse:Matrix}[]=[];
   constructor(private scene:Scene,private parent:TransformNode,
     readonly origin:{x:number;z:number},private heightAt:(x:number,z:number)=>number,
-    private palace?:PalacePlacement){
+    private palace?:PalacePlacement,riverLevelAt?:(x:number,z:number)=>number|null){
     this.lanterns=new BrisaliaEntranceLanterns(scene);
     const fountainX=origin.x,fountainZ=origin.z-65*BRISALIA_SCALE;
     this.fountain=new BrisaliaFountain(scene,parent,new Vector3(fountainX,heightAt(fountainX,fountainZ),fountainZ));
+    const midX=origin.x+(BRISALIA_LANDING.start+BRISALIA_LANDING.end)*.5*BRISALIA_SCALE;
+    const midZ=origin.z+BRISALIA_LANDING.z*BRISALIA_SCALE;
+    const water=riverLevelAt?.(midX,midZ);
+    this.streetFurniture=createBrisaliaStreetFurniture(scene,parent,origin,heightAt,water!=null&&water>heightAt(midX,midZ));
+    this.riverFish=riverLevelAt?createBrisaliaRiverFish(scene,parent,origin,riverLevelAt,heightAt):null;
+    this.registerSolids(this.streetFurniture.meshes);
     this.createRoads();
     // These terrain tiles can be evicted while the asynchronous GLBs load.
     for(const b of BRISALIA_BUILDINGS)this.buildingHeights.set(b.id,heightAt(origin.x+b.x,origin.z+b.z));
@@ -84,6 +95,18 @@ export class BrisaliaVillage {
         Quaternion.RotationAxis(Vector3.Up(),-side*100*Math.PI/180));
     }
     const parts=asset.meshes.filter((m):m is Mesh=>m instanceof Mesh&&m.getTotalVertices()>0);
+    if(b.revision===3){
+      const house=Number(b.id.slice(1)),residential=house>=7&&house<=26;
+      fitBrisaliaFacade(parts,residential);
+      if(residential){
+        // Subtle limewash pigments keep the authored stone, wood and wear visible.
+        const pigment=['#f2d9bf','#dce5cd','#fff4df','#eadbcf'][house%4];
+        const tint=Color3.FromHexString(pigment).toLinearSpace();
+        for(const mat of asset.materials){
+          if(mat instanceof PBRMaterial && /U03_plaster/i.test(mat.name))mat.albedoColor.multiplyInPlace(tint);
+        }
+      }
+    }
     if(b.revision===3)for(const mesh of parts){
       if(!/oak/i.test(mesh.material?.name??''))continue;
       const positions=mesh.getVerticesData('position'),normals=mesh.getVerticesData('normal'),indices=mesh.getIndices();
@@ -208,13 +231,15 @@ export class BrisaliaVillage {
       const n=positions.length/3,wx=this.origin.x+x,wz=this.origin.z+z,d=field(x,z);
       positions.push(wx,this.heightAt(wx,wz)+.045,wz);uvs.push(x/12,z/12);
       // Green is the inlay envelope; alpha still preserves the original dirt shoulder.
-      colors.push(.94+variation(x*.22,z*.22)*.15,1-smooth(-4,-1.4,d),.27+smooth(-4,0,d)*.45,1-smooth(-1.1,1.3,d));
+      const cobbles=1-.75*smooth(114,190,x/BRISALIA_SCALE);
+      colors.push(.94+variation(x*.22,z*.22)*.15,cobbles*(1-smooth(-4,-1.4,d)),.27+smooth(-4,0,d)*.45,1-smooth(-1.1,1.3,d));
       vertices.set(key,n);return n;
     };
-    for(let z=Math.floor(-140*BRISALIA_SCALE);z<14*BRISALIA_SCALE;z++)for(let x=Math.floor(-128*BRISALIA_SCALE);x<178*BRISALIA_SCALE;x++){
+    for(let z=Math.floor(-140*BRISALIA_SCALE);z<14*BRISALIA_SCALE;z++)for(let x=Math.floor(-137*BRISALIA_SCALE);x<(BRISALIA_LANDING.end+8)*BRISALIA_SCALE;x++){
       const cx=x+.5,cz=z+.5;
-      if(inBrisaliaFootprint(cx,cz,.05))continue;
+      // Parcel bounds include roof overhangs. Carry the path under the eaves to the sill.
       if(field(cx,cz)>2)continue;
+      if(inBrisaliaFootprint(cx,cz,-.55*BRISALIA_SCALE))continue;
       const a=vertex(x,z),b=vertex(x+1,z),c=vertex(x,z+1),d=vertex(x+1,z+1);
       indices.push(a,b,c,b,d,c);
     }
@@ -247,6 +272,9 @@ export class BrisaliaVillage {
       if(hit.hit&&hit.distance<=ray.length&&(!nearest||hit.distance<nearest.distance))nearest=hit;
     }
     return nearest;
+  }
+  footbridgeHeight(x:number,z:number){
+    return this.streetFurniture.deckHeightAt?.(x,z)??null;
   }
   ground(x:number,z:number,origin:number,distance:number){
     const hit=this.vertical(x,z,origin,distance);
@@ -307,6 +335,8 @@ export class BrisaliaVillage {
     this.rainCells.clear();
     this.disposed=true;
     this.solids.length=0;this.fountain.dispose();
+    this.streetFurniture.dispose();
+    this.riverFish?.dispose();
     this.lanterns.dispose();
     this.castleIvy?.dispose();this.castleIvy=null;
     const materials=new Set<Material>();

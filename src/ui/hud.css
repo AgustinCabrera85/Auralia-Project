@@ -68,3 +68,16 @@
 @media(max-height:600px) and (min-width:601px){.hud-root .quest-card{top:98px;padding:12px 15px}.hud-root .quest-heading p{display:none}.hud-root .climate-status{top:110px}.hud-root .compass{display:none}.sound-dock{bottom:94px}.hud-root .abilities-hud button{min-height:65px}.sound-track{padding-bottom:15px}.sound-levels{padding:18px 0;gap:17px}.panel-window{max-height:95vh}}
 @media(pointer:coarse){.hud-root .touch-controls .touch-action{display:grid!important;place-items:center;position:absolute;left:0;bottom:100px;min-width:42px;min-height:42px;padding:5px;font-size:17px!important;background:#163a2bd9;border-color:var(--hud-line)}.hud-root .touch-controls .touch-action:last-child{left:50px}.hud-root .interaction-pill{bottom:290px}}
 @media(prefers-reduced-motion:reduce){.hud-root *,.panel-backdrop *{animation:none!important;transition:none!important}}
+.dogo-signal{position:absolute;z-index:4;transform:translate(-50%,-50%);display:flex;align-items:center;gap:.38rem;padding:.38rem .64rem;border:1px solid #e9cf83;border-radius:1rem;background:#18352feb;color:#ffedbb;font:600 12px system-ui;white-space:nowrap;pointer-events:none}
+.dogo-signal[hidden],.dogo-signal i[hidden]{display:none}
+.dogo-signal svg{width:15px;height:15px}
+.dogo-signal i{font-style:normal}
+.santi-vitals{display:grid;grid-template-columns:1fr auto;gap:5px;width:100%;margin-top:10px;padding:8px 0 0;border:0;border-top:1px solid #d5ba8233;color:#f0e5ca;background:transparent;text-align:left;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}
+.santi-vitals progress,.expedition-stats progress{grid-column:1/-1;width:100%;height:5px;accent-color:#d68f71}
+.expedition-stats{display:grid;grid-template-columns:1fr auto;gap:8px;background:#17352e;border:1px solid #c6a46266;border-radius:10px;padding:16px;margin-bottom:16px;color:#f2e6cc}
+.expedition-stats h3,.expedition-stats p,.expedition-stats dl,.expedition-stats dd{margin:0}
+.expedition-stats progress{accent-color:#c8a45b}
+.expedition-stats dl,.expedition-stats p,.expedition-stats .data-actions{grid-column:1/-1}
+.expedition-stats dl{display:flex;flex-wrap:wrap;gap:12px 24px;margin:8px 0}
+.expedition-stats dt,.expedition-stats p{font-size:12px;color:#d1d8c6}
+.expedition-stats dd{font-weight:700}
