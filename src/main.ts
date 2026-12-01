@@ -56,7 +56,7 @@ try {
     openCraft: () => hud.open('craft'),
     hint: message => hud.hint(message),
     onTravel: zone => hud.onTravel(zone),
-    onExplore: (x,z,region,chunks) => hud.onExplore(x,z,region,chunks),
+    onExplore: (x,z,region,chunks,onSurface) => hud.onExplore(x,z,region,chunks,onSurface),
     onClimate: frame => hud.setClimate(frame),
     onCameraHeading: radians => hud.setCameraHeading(radians),
     onDogoSignal: signal=>hud.setDogoSignal(signal),

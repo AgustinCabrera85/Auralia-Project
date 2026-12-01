@@ -2,6 +2,7 @@ import { Color3, Light, Material, Mesh, MeshBuilder, MultiMaterial, PBRMaterial,
   PointLight, Ray, Scene, StandardMaterial, TransformNode, Vector3,
   type AbstractMesh } from '@babylonjs/core';
 import { setLightEnabled, setMaterialLightBudget } from './SceneLightBudget';
+import { registerGroundLantern } from './materials/OutdoorGroundLight';
 
 export interface EntranceLampMount { x:number; y:number; z:number; front:number; doorMin:number[]; doorMax:number[] }
 
@@ -38,6 +39,11 @@ export class BrisaliaEntranceLanterns {
   private characterMeshes:AbstractMesh[]=[];
   private character:TransformNode|null=null;
   private refreshSeconds=1;
+  private selectionSeconds=Infinity;
+  private lastX=Infinity;
+  private lastZ=Infinity;
+  private lit=false;
+  private characterLamp:PointLight|null=null;
 
   constructor(private scene:Scene){
     this.iron=new PBRMaterial('brisalia:lantern-forged-iron',scene);
@@ -83,6 +89,7 @@ export class BrisaliaEntranceLanterns {
     light.parent=root;light.diffuse=new Color3(1,.61,.25);light.specular=new Color3(.65,.32,.10);
     light.range=20;light.falloffType=Light.FALLOFF_GLTF;light.intensity=0;light.setEnabled(false);
     light.includedOnlyMeshes=[...receivers,...meshes];
+    registerGroundLantern(light);
     // Four global sources (sky, sun, moon, forge) plus this facade's lamp.
     // Even zero-intensity sources occupy a slot in Babylon's light selection.
     for(const mesh of [...receivers,...meshes]){
@@ -90,12 +97,21 @@ export class BrisaliaEntranceLanterns {
       for(const material of materials)if(material)setMaterialLightBudget(material,5);
     }
     this.lamps.set(id,{root,light,meshes,receivers,mount});
+    this.selectionSeconds=Infinity;
   }
 
   update(night:number,observer:{x:number;z:number},character?:TransformNode,dt=0):void {
     const strength=Number.isFinite(night)?Math.max(0,Math.min(1,night)):0;
     this.glass.emissiveColor.set(.12+1.55*strength,.065+.78*strength,.018+.22*strength);
+    const wasLit=this.lit;
+    this.lit=strength>0;
+    if(!this.lit&&!wasLit)return;
     this.refreshSeconds+=Math.max(0,dt);
+    this.selectionSeconds+=Math.max(0,dt);
+    if(this.lit===wasLit&&this.selectionSeconds<.2&&(!character||character===this.character)&&
+      (observer.x-this.lastX)**2+(observer.z-this.lastZ)**2<36)return;
+    this.lastX=observer.x;this.lastZ=observer.z;this.selectionSeconds=0;
+    let changedCharacter=false;
     if(character&&(character!==this.character||this.refreshSeconds>=.5)){
       this.character=character;this.refreshSeconds=0;
       const prepare=(material:Material|null):boolean=>{
@@ -104,18 +120,24 @@ export class BrisaliaEntranceLanterns {
         // Sun + sky + moon + two wayfinding lights + one entrance lantern.
         setMaterialLightBudget(material,6);return true;
       };
-      this.characterMeshes=character.getChildMeshes().filter(m=>m.getTotalVertices()>0&&prepare(m.material));
+      const meshes=character.getChildMeshes().filter(m=>m.getTotalVertices()>0&&prepare(m.material));
+      changedCharacter=meshes.length!==this.characterMeshes.length||meshes.some((m,i)=>m!==this.characterMeshes[i]);
+      this.characterMeshes=meshes;
     }
-    const nearby=[...this.lamps.values()].map(l=>({l,d:Vector3.Distance(l.root.getAbsolutePosition(),
-      new Vector3(observer.x,l.root.getAbsolutePosition().y,observer.z))})).sort((a,b)=>a.d-b.d);
-    for(let i=0;i<nearby.length;i++){
-      const {l,d}=nearby[i],fade=Math.max(0,Math.min(1,(115-d)/25));
-      const active=i<6&&l.root.isEnabled()&&strength>0&&fade>0;
-      const receivers=[...l.receivers,...l.meshes,...(i===0&&d<22?this.characterMeshes:[])];
-      if(receivers.length!==l.light.includedOnlyMeshes.length||receivers.some((m,j)=>m!==l.light.includedOnlyMeshes[j]))
-        l.light.includedOnlyMeshes=receivers;
-      l.light.intensity=active?95*strength*fade:0;setLightEnabled(l.light,active);
+    const nearby=this.lit?[...this.lamps.values()].map(l=>{
+      const p=l.root.getAbsolutePosition();return {l,d:Math.hypot(p.x-observer.x,p.z-observer.z)};
+    }).filter(v=>v.d<115&&v.l.root.isEnabled()).sort((a,b)=>a.d-b.d).slice(0,3):[];
+    const nearest=nearby[0],characterLamp=nearest&&nearest.d<22?nearest.l.light:null;
+    for(const l of this.lamps.values()){
+      const near=nearby.find(v=>v.l===l);
+      if((l.light===this.characterLamp||l.light===characterLamp)&&
+        (this.characterLamp!==characterLamp||changedCharacter)){
+        l.light.includedOnlyMeshes=[...l.receivers,...l.meshes,...(l.light===characterLamp?this.characterMeshes:[])];
+      }
+      l.light.intensity=near?95*strength*Math.min(1,(115-near.d)/25):0;
+      setLightEnabled(l.light,!!near);
     }
+    this.characterLamp=characterLamp;
   }
 
   dispose():void {

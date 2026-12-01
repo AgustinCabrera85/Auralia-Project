@@ -9,6 +9,7 @@ import { WayfindingSway } from './WayfindingSway';
 import { addWayfindingEndGrain } from './wayfindingGeometry';
 import { setLightEnabled, setMaterialLightBudget } from './SceneLightBudget';
 import { gpuAssetUrl } from './GpuAssets';
+import { registerGroundLantern } from './materials/OutdoorGroundLight';
 
 /** Region-independent road furniture, with inscriptions painted on both faces.
  * New road layouts supply sites/routes; meshes, textures and lamps are reused. */
@@ -22,6 +23,10 @@ export class WayfindingSystem {
   private characters=new Set<TransformNode>();
   private standardCharacters:AbstractMesh[]=[];
   private characterRefresh=0;
+  private selectionSeconds=Infinity;
+  private lastX=Infinity;
+  private lastZ=Infinity;
+  private nightActive:boolean|null=null;
   private sways:WayfindingSway[]=[];
   private swaySeconds=0;
   private woodTextures:Texture[]=[];
@@ -47,6 +52,7 @@ export class WayfindingSystem {
     // registered separately and can finish loading after the furniture.
     for(const lamp of this.lamps)lamp.furniture=[...this.placed.values()]
       .filter(p=>Vector3.Distance(p.root.position,lamp.root.position)<34).flatMap(p=>p.meshes);
+    this.nightActive=null;
     this.refreshCharacterLighting();
   }
 
@@ -125,6 +131,7 @@ export class WayfindingSystem {
       light.parent=root;light.diffuse=new Color3(1,.65,.28);light.specular=new Color3(.6,.32,.12);
       light.range=32;light.intensity=0;light.renderPriority=1;light.falloffType=Light.FALLOFF_GLTF;
       light.setEnabled(false);
+      registerGroundLantern(light);
       // StandardMaterial uses linear attenuation, unlike Santi's PBR materials.
       // A separate receiver list avoids applying PBR intensity to simple NPCs.
       const characterLight=new PointLight(`${root.name}:characters-standard`,light.position.clone(),this.scene);
@@ -205,12 +212,17 @@ export class WayfindingSystem {
   update(night:number,observer:{x:number;z:number},dt=.5):void{
     this.swaySeconds+=Number.isFinite(dt)?Math.max(0,Math.min(.1,dt)):0;
     this.characterRefresh+=dt;
-    if(this.characterRefresh>=.5)this.refreshCharacterLighting();
+    for(const sway of this.sways)sway.update(this.swaySeconds);
+    this.selectionSeconds+=dt;
+    const lit=night>0,switched=this.nightActive!==lit;
+    if(!switched&&this.selectionSeconds<.2&&(observer.x-this.lastX)**2+(observer.z-this.lastZ)**2<36)return;
+    this.selectionSeconds=0;this.lastX=observer.x;this.lastZ=observer.z;this.nightActive=lit;
+    if(lit&&(switched||this.characterRefresh>=.5))this.refreshCharacterLighting();
     for(const {root} of this.placed.values()){
       const position=root.getAbsolutePosition();
       root.setEnabled(Math.hypot(position.x-observer.x,position.z-observer.z)<220);
     }
-    for(const sway of this.sways)sway.update(this.swaySeconds);
+    if(!lit&&!switched)return;
     const nearby=this.lamps.map(l=>{const p=l.root.getAbsolutePosition();
       return {l,d:Math.hypot(p.x-observer.x,p.z-observer.z)};}).sort((a,b)=>a.d-b.d);
     for(let i=0;i<nearby.length;i++){

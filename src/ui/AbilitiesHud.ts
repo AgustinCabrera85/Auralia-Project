@@ -2,7 +2,7 @@ import { ABILITIES } from '../domain/abilities/catalog';
 import type { AbilityId } from '../domain/abilities/types';
 import type { AbilitySystem, AbilityView } from '../game/abilities/AbilitySystem';
 import './abilities.css';
-import {icon} from './HudIcons';
+import {itemIcon} from './HudIcons';
 
 const typing=(target:EventTarget|null)=>target instanceof HTMLElement&&
   (!!target.closest('input,textarea,select')||target.isContentEditable);
@@ -19,11 +19,12 @@ export class AbilitiesHud {
   get isOpen():boolean{return !this.panel.hidden;}
   constructor(private readonly system:AbilitySystem,private readonly beforeOpen:()=>void=()=>{}){
     this.root.className='abilities-hud';this.root.ariaLabel='Habilidades de Santi';
-    this.special.innerHTML=`${icon('leaf')}<kbd>X</kbd><strong></strong><small></small>`;
-    this.ultimate.innerHTML=`${icon('spark')}<kbd>T</kbd><strong>Definitivo</strong><small></small>`;
+    this.special.className=this.ultimate.className='action-slot spell-slot';
+    this.special.innerHTML=`${itemIcon('roots')}<kbd>X</kbd><small class="recast" hidden></small>`;
+    this.ultimate.innerHTML=`${itemIcon('ultimate')}<kbd>T</kbd>`;
     this.special.onclick=()=>system.request();this.ultimate.onclick=()=>system.request(true);
-    const open=document.createElement('button');open.innerHTML=`${icon('map')}<kbd>H</kbd><strong>Poderes</strong><small>Ver habilidades</small>`;open.ariaLabel='Poderes (H)';open.onclick=()=>this.toggle();
-    this.root.append(this.special,this.ultimate,open);document.querySelector('.hud-root')!.append(this.root);
+    const open=document.createElement('button');open.className='action-slot spell-slot';open.innerHTML=`${itemIcon('powers')}<kbd>H</kbd>`;open.ariaLabel=open.title='Poderes (H)';open.onclick=()=>this.toggle();
+    this.root.append(this.special,this.ultimate,open);document.querySelector('.combat-dock')!.append(this.root);
     this.panel.className='abilities-panel';this.panel.hidden=true;this.panel.setAttribute('role','dialog');
     this.panel.ariaLabel='Poderes y requisitos';this.panel.setAttribute('aria-modal','true');
     const close=document.createElement('button');close.textContent='Cerrar · H / Esc';close.onclick=()=>this.toggle(false);
@@ -51,14 +52,19 @@ export class AbilitiesHud {
   private update(view:AbilityView):void{
     const selected=view.statuses.find(s=>s.id===view.selected),d=ABILITIES.find(a=>a.id===view.selected);
     const set=(node:HTMLElement,text:string)=>{if(node.textContent!==text)node.textContent=text;};
-    set(this.special.querySelector('strong')!,d?.name??'Especial');
+    const art=view.selected==='igneo_fire'?'fire':'roots';
+    if(this.special.dataset.art!==art){
+      this.special.dataset.art=art;this.special.querySelector('svg')!.outerHTML=itemIcon(art);
+    }
     const state=selected?.cooldown?`${selected.cooldown.toFixed(1)} s`:selected?.activable?'Listo':selected?.unlocked?'No disponible':'Por descubrir';
-    set(this.special.querySelector('small')!,state);
+    const recast=this.special.querySelector('small')!;
+    recast.hidden=!selected?.cooldown;
+    if(selected?.cooldown)set(recast,String(Math.ceil(selected.cooldown)));
     this.special.title=`${d?.name??'Especial'} · ${selected?.reason??state} (X)`;
     this.special.ariaLabel=this.special.title;
     this.special.disabled=!selected?.activable;
     const ultimate=view.statuses.find(s=>s.id==='forest_ultimate')!;
-    set(this.ultimate.querySelector('small')!,ultimate.activable?'Listo':'Por descubrir');this.ultimate.disabled=!ultimate.activable;
+    this.ultimate.disabled=!ultimate.activable;
     this.ultimate.title=`Definitivo · ${ultimate.reason??'Listo'} (T)`;this.ultimate.ariaLabel=this.ultimate.title;
     set(this.note,`${view.sandbox?'LABORATORIO TEMPORAL · no se guarda. ':''}${view.fxDiagnostic?'FX DE DIAGNÓSTICO · falta el asset. ':''}${selected?.id==='forest_roots'?
       `Raíces N${selected.level}: ${selected.profile.rings?.length??1} anillo(s) en secuencia · ${selected.profile.radius} m · ${selected.profile.roots} brotes · daño ×${selected.profile.damageMultiplier}.`:

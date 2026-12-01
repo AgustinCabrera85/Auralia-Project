@@ -430,16 +430,16 @@ export type VillageRoad={width:number;points:readonly (readonly [number,number])
 export const BRISALIA_LANDING={start:218,end:236,z:-48} as const;
 export const BRISALIA_FISHING_BANK={x:238,z:-23} as const;
 const METRIC_ROADS:VillageRoad[]=[
- {width:4.2,points:[[1,10],[1,0],[-10,-10]]},
+ {width:4.2,points:[[1,10],[1,2],[-7,-2],[-7,-7],[-10,-10]]},
  {width:4.2,points:[[-10,-10],[-10,-26],[-5,-40],[-12,-53],[-10,-65]]},
  {width:5,points:[[-111,-62],[-90,-65],[-70,-70],[-49,-72],[-32,-67],[-10,-65],[-5,-61],[2,-60],[9,-62],[17,-65],[37,-63],[58,-55],[80,-48],[104,-45]]},
- {width:3.6,points:[[-111,-62],[-96,-75],[-88,-95],[-75,-109],[-54,-114],[-31,-107],[-14,-104],[9,-110],[35,-115],[57,-108],[70,-96]]},
+ {width:3.6,points:[[-90,-65],[-96,-78],[-96,-89],[-87,-101],[-75,-109],[-54,-114],[-31,-107],[-14,-104],[9,-110],[35,-115],[57,-108],[70,-96]]},
  {width:3.2,points:[[70,-96],[84,-79],[95,-69],[104,-45]]},
  {width:3.1,points:[[-90,-65],[-90,-48],[-77,-38],[-60,-35],[-41,-37],[-26,-31],[-10,-26]]},
  {width:2.8,points:[[-49,-72],[-50,-86],[-44,-99],[-31,-107]]},
- {width:3,points:[[17,-65],[21,-79],[35,-91],[35,-115]]},
+ {width:3,points:[[17,-65],[24,-77],[33,-82],[38,-91],[36,-102],[35,-115]]},
  {width:3.2,points:[[-5,-40],[15,-34],[35,-33],[52,-26],[73,-26],[85.98947,-35],[95,-41],[104,-45]]},
- {width:4.2,points:[[104,-45],[123,-48],[140,-56],[159,-58],[178,-53],[195,-49],[208,-48],[BRISALIA_LANDING.start,BRISALIA_LANDING.z]]},
+ {width:4.2,points:[[104,-45],[123,-51],[140,-58],[159,-58],[178,-53],[195,-49],[208,-48],[BRISALIA_LANDING.start,BRISALIA_LANDING.z]]},
  {width:2.6,points:[[95,-69],[112,-74],[131,-82],[150,-85],[165,-73],[178,-53]]}
 ];
 // Interpolate the actual junctions; door paths and signposts can join at a bend.
@@ -462,7 +462,7 @@ const bankLane={width:2.8,points:lanePoints([[236,-48],[238.7,-47.3],[239.2,-43]
 const riverWalk={width:bankLane.width*BRISALIA_SCALE,points:bankLane.points.map(([x,z])=>[x*BRISALIA_SCALE,z*BRISALIA_SCALE] as const)};
 export const BRISALIA_ROADS=metricLanes.map(r=>({width:r.width*BRISALIA_SCALE,
  points:r.points.map(([x,z])=>[x*BRISALIA_SCALE,z*BRISALIA_SCALE] as const)}));
-// Flat village terraces are carved into the authoritative terrain, not drawn
+// Village terraces are carved into the authoritative terrain, not drawn
 // as another floor. Outside the settlement, blend back to the existing relief.
 const smooth=(a:number,b:number,x:number)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
 export const BRISALIA_PLATFORM={west:-137,east:176,north:-144,south:38,blend:36} as const;
@@ -476,14 +476,16 @@ export function brisaliaPlatformWeight(x:number,z:number):number{
 // Coordinates and grades here are in prefab metres.
 function hillside(x:number,z:number){
  const uphill=Math.max(0,Math.min(146,-z-8));
- const ascent=.145*uphill*smooth(0,16,uphill);
- const ridge=4.3*smooth(10,128,-x)*smooth(12,100,-z);
- const knoll=3.1*Math.exp(-((x-68)**2/2200+(z+104)**2/1500));
+ // Three inhabited shelves rise from the arrival to the market and upper town.
+ // The streets cut gentler traverses through the steeper banks between them.
+ const ascent=.19*uphill*smooth(0,18,uphill)+4*smooth(22,44,uphill)+6*smooth(68,96,uphill);
+ const ridge=6.5*smooth(10,128,-x)*smooth(12,100,-z);
+ const knoll=4.2*Math.exp(-((x-68)**2/2200+(z+104)**2/1500));
  return (ascent+ridge+knoll*smooth(9,52,-z))*(1-smooth(52,185,x));
 }
-function terrace(x:number,z:number,halfX:number,halfZ:number,yaw=0){
+function terrace(x:number,z:number,halfX:number,halfZ:number,yaw=0,guard=2){
  const r=yaw*Math.PI/180;
- return {x,z,halfX,halfZ,c:Math.cos(r),s:Math.sin(r),level:hillside(x,z)};
+ return {x,z,halfX,halfZ,guard,c:Math.cos(r),s:Math.sin(r),level:hillside(x,z)};
 }
 function nearestStreet(x:number,z:number):readonly [number,number]{
  let target:readonly [number,number]=[x,z],best=Infinity;
@@ -497,24 +499,27 @@ function nearestStreet(x:number,z:number):readonly [number,number]{
 }
 const approaches=BRISALIA_BUILDINGS.map(b=>{
  const door=brisaliaApproach(b);
- return {width:2.4*BRISALIA_SCALE,points:[door,nearestStreet(...door)]};
+ const yaw=b.yaw*Math.PI/180,out=(b.id==='B01'?1:-1)*3*BRISALIA_SCALE;
+ const forecourt:readonly [number,number]=[door[0]+Math.sin(yaw)*out,door[1]+Math.cos(yaw)*out];
+ return {width:2.4*BRISALIA_SCALE,points:[door,forecourt,nearestStreet(...forecourt)]};
 });
 const grades=new BrisaliaRoadGrades(metricLanes,hillside);
 const parcels=BRISALIA_BUILDINGS.map((b,i)=>{
  const p=terrace(b.x/BRISALIA_SCALE,b.z/BRISALIA_SCALE,b.width/(2*BRISALIA_SCALE),b.depth/(2*BRISALIA_SCALE),b.yaw);
- const [door,join]=approaches[i].points;
+ const [,forecourt,join]=approaches[i].points;
  const street=grades.height(join[0]/BRISALIA_SCALE,join[1]/BRISALIA_SCALE,p.level);
- const rise=.11*Math.max(0,Math.hypot(door[0]-join[0],door[1]-join[1])/BRISALIA_SCALE-4);
+ const rise=.11*Math.max(0,Math.hypot(forecourt[0]-join[0],forecourt[1]-join[1])/BRISALIA_SCALE-1);
  p.level=street+Math.max(-rise,Math.min(rise,p.level-street));
  return p;
 });
 approaches.forEach((path,i)=>{
- const [door,join]=path.points;
+ const [door,forecourt,join]=path.points;
  grades.addDoorPath([door[0]/BRISALIA_SCALE,door[1]/BRISALIA_SCALE],
-   [join[0]/BRISALIA_SCALE,join[1]/BRISALIA_SCALE],parcels[i].level);
+   [join[0]/BRISALIA_SCALE,join[1]/BRISALIA_SCALE],parcels[i].level,
+   [forecourt[0]/BRISALIA_SCALE,forecourt[1]/BRISALIA_SCALE]);
 });
 const benchTerraces=BRISALIA_BENCHES.slice(4).map(b=>{
- const pad=terrace(b.x,b.z,1.8,.7,b.yaw);
+ const pad=terrace(b.x,b.z,1.8,.7,b.yaw,.65);
  const [x,z]=nearestStreet(b.x*BRISALIA_SCALE,b.z*BRISALIA_SCALE);
  pad.level=grades.height(x/BRISALIA_SCALE,z/BRISALIA_SCALE,pad.level);
  return pad;
@@ -532,15 +537,15 @@ export function brisaliaHillsideHeight(localX:number,localZ:number){
   if(Math.abs(dx)>32||Math.abs(dz)>32)continue;
   const outsideX=Math.max(0,Math.abs(dx*p.c-dz*p.s)-p.halfX);
   const outsideZ=Math.max(0,Math.abs(dx*p.s+dz*p.c)-p.halfZ);
-  const distance=Math.hypot(outsideX,outsideZ);
+  const distance=Math.hypot(outsideX,outsideZ)-p.guard+2;
   if(distance<=2)return p.level*BRISALIA_SCALE;
-  if(distance>=10)continue;
-  const weight=(1-smooth(2,10,distance))/(distance-2);
+  if(distance>=14)continue;
+  const weight=(1-smooth(2,14,distance))/(distance-2);
   total+=weight;level+=weight*p.level;nearest=Math.min(nearest,distance);
  }
- const terrain=total?natural+(level/total-natural)*(1-smooth(2,10,nearest)):natural;
- const graded=grades.height(x,z,terrain);
- return (terrain+(graded-terrain)*smooth(2,4,nearest))*(1-smooth(-4,8,z))*BRISALIA_SCALE;
+ const terrain=total?natural+(level/total-natural)*(1-smooth(2,14,nearest)):natural;
+ const graded=grades.height(x,z,terrain,nearest);
+ return graded*(1-smooth(-4,8,z))*BRISALIA_SCALE;
 }
 /** Grade a narrow hollow through the existing eastern bank to the plank landing. */
 export function brisaliaLandingGround(localX:number,localZ:number,height:number,townHeight:number,sea:number){
@@ -593,6 +598,18 @@ export function inBrisaliaFootprint(x:number,z:number,pad=0):boolean{
   const dx=x-p.x,dz=z-p.z;
   return Math.abs(dx*p.c-dz*p.s)<p.halfX+pad&&Math.abs(dx*p.s+dz*p.c)<p.halfZ+pad;
  });
+}
+/** Distance outside the surveyed foundations, in world units. */
+export function brisaliaFoundationClearance(x:number,z:number):number{
+ if(x < -140*BRISALIA_SCALE||x>176*BRISALIA_SCALE||z < -145*BRISALIA_SCALE||z>20*BRISALIA_SCALE)return Infinity;
+ x/=BRISALIA_SCALE;z/=BRISALIA_SCALE;
+ let nearest=Infinity;
+ for(const p of parcels){
+  const dx=x-p.x,dz=z-p.z;
+  nearest=Math.min(nearest,Math.hypot(Math.max(0,Math.abs(dx*p.c-dz*p.s)-p.halfX),
+    Math.max(0,Math.abs(dx*p.s+dz*p.c)-p.halfZ)));
+ }
+ return nearest*BRISALIA_SCALE;
 }
 // Share the door approaches and shoulder with the planting mask, so grass never
 // needs a separate approximation of the visible street network.

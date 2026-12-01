@@ -141,7 +141,7 @@ type WorldCallbacks = {
   onTravel: (destination: ZoneId) => void;
   onBuild: (structure: Structure) => void;
   onStructureSelected:(structure:Structure|null)=>void;
-  onExplore: (x: number, z: number, name: string, chunks: number) => void;
+  onExplore: (x: number, z: number, name: string, chunks: number, onSurface:boolean) => void;
   onClimate: (frame: ClimateFrame) => void;
   onCameraHeading?: (radians: number) => void;
   onStartupProgress?: (progress:number,message:string) => void;
@@ -1415,7 +1415,7 @@ export class WorldView {
           this.geographicWorld.locationNameAt(x,z)):
         landscapeNameAt(x,z,BIOME_NAMES[biomeAt(x,z)])):'Isla de las Luciérnagas';
     if(this.lastBiome!==name){this.lastBiome=name;}
-    this.callbacks.onExplore(x,z,name,zone.id==='brisalia'?this.mainland.activeCount:1);
+    this.callbacks.onExplore(x,z,name,zone.id==='brisalia'?this.mainland.activeCount:1,!this.insideUnderground&&!this.floating?.id);
     const swordLevel=this.store.swordLevel;
     if(zone.id==='brisalia'&&!this.insideUnderground)for(const place of this.geographicWorld?
       this.geographicWorld.destinations:POINTS_OF_INTEREST){

@@ -58,7 +58,7 @@ class AuraliaGroundWindPlugin extends MaterialPluginBase {
   }
 }
 
-type TreeColorState={autumn:number};
+type TreeColorState={autumn:number;night:number};
 
 /** Recolour the combined texture/vertex albedo before ordinary PBR lighting. */
 class AutumnCanopyPlugin extends MaterialPluginBase {
@@ -70,33 +70,31 @@ class AutumnCanopyPlugin extends MaterialPluginBase {
   }
   override isCompatible(language:ShaderLanguage):boolean{return language===ShaderLanguage.GLSL;}
   override getClassName():string{return 'AuraliaAutumnCanopyPlugin';}
-  override getUniforms(){return {externalUniforms:['aurTreeAutumn','aurTreeGreenOnly']};}
+  override getUniforms(){return {externalUniforms:['aurTreeSeason']};}
   override getCustomCode(shaderType:string):Record<string,string>|null{
     if(shaderType!=='fragment')return null;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS:`
-        uniform float aurTreeAutumn;
-        uniform float aurTreeGreenOnly;
+        uniform vec3 aurTreeSeason; // autumn amount, shared atlas mask, night amount
       `,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO:`
-        if(aurTreeAutumn>0.0001){
+        if(aurTreeSeason.x>0.0001){
           // Old GLBs share a bark/leaf atlas. Their green pixels alone change colour.
           float aurGreenMask=smoothstep(0.025,0.12,surfaceAlbedo.g-surfaceAlbedo.b)*
             smoothstep(0.80,1.05,surfaceAlbedo.g/max(0.001,surfaceAlbedo.r));
-          float aurCanopyMask=mix(1.0,aurGreenMask,aurTreeGreenOnly);
-          // Keep the painted shading while replacing its hue with a golden yellow.
+          float aurCanopyMask=mix(1.0,aurGreenMask,aurTreeSeason.y);
+          // Autumn gold loses saturation in moonlight. Preserve the painted shadows.
           float aurLeafValue=max(surfaceAlbedo.r,max(surfaceAlbedo.g,surfaceAlbedo.b));
           aurLeafValue=mix(aurLeafValue,sqrt(max(0.0,aurLeafValue)),0.25);
-          vec3 aurGoldenLeaf=vec3(1.0,0.88,0.10)*aurLeafValue;
-          surfaceAlbedo=mix(surfaceAlbedo,aurGoldenLeaf,aurTreeAutumn*aurCanopyMask);
+          vec3 aurLeafTint=mix(vec3(1.0,0.88,0.10),vec3(.49,.52,.50),aurTreeSeason.z);
+          surfaceAlbedo=mix(surfaceAlbedo,aurLeafTint*aurLeafValue,aurTreeSeason.x*aurCanopyMask);
         }
       `
     };
   }
   override hardBindForSubMesh(_ubo:UniformBuffer,_scene:Scene,
     _engine:AbstractEngine,subMesh:SubMesh):void{
-    subMesh.effect?.setFloat('aurTreeAutumn',this.state.autumn);
-    subMesh.effect?.setFloat('aurTreeGreenOnly',this.greenOnly?1:0);
+    subMesh.effect?.setFloat3('aurTreeSeason',this.state.autumn,this.greenOnly?1:0,this.state.night);
   }
 }
 
@@ -104,7 +102,7 @@ const TREE_COLORS=new WeakMap<Scene,AuraliaTreeColors>();
 
 /** One colour state per scene, including assets imported later and all their LODs. */
 export class AuraliaTreeColors {
-  private readonly state:TreeColorState={autumn:0};
+  private readonly state:TreeColorState={autumn:0,night:0};
   private readonly plugins=new Map<PBRMaterial,AutumnCanopyPlugin>();
   private initialized=false;
   constructor(scene:Scene){
@@ -113,9 +111,11 @@ export class AuraliaTreeColors {
   get autumnAmount():number{return this.state.autumn;}
   get materialCount():number{return this.plugins.size;}
 
-  update(season:Season,dt:number):void{
+  update(season:Season,dt:number,night=0):void{
+    this.state.night=night;
     const target=season==='autumn'?1:0;
     if(!this.initialized){this.state.autumn=target;this.initialized=true;return;}
+    if(this.state.autumn===target)return;
     // Real animation time also makes debug changes smooth when the calendar is paused.
     const step=Number.isFinite(dt)?Math.max(0,Math.min(.1,dt)):0;
     this.state.autumn+=(target-this.state.autumn)*(1-Math.exp(-step*2.5));

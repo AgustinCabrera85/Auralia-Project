@@ -1,5 +1,6 @@
 import { BRISALIA_PALACE_SITE, PALACE_SCALE, PALACE_APPROACH, palaceSiteHeight, palaceSiteClearance } from '../palace/PalaceSite';
-import { BRISALIA_SCALE, BRISALIA_LANDING, brisaliaHillsideHeight, brisaliaLandingGround, brisaliaPlatformWeight, brisaliaStreetClearance } from '../brisaliaLayout';
+import { PalaceApproachGrade } from '../palace/PalaceApproachGrade';
+import { BRISALIA_SCALE, BRISALIA_LANDING, brisaliaHillsideHeight, brisaliaLandingGround, brisaliaPlatformWeight, brisaliaStreetClearance, brisaliaFoundationClearance } from '../brisaliaLayout';
 import { NACAR_PALACE, nacarPalaceHeight, nacarPalaceClearance } from './NacarPalace';
 import { WorldStudioSource, type StudioHydrology, type StudioManifest, type StudioSpline } from './WorldStudioSource';
 import { GeographicSurface, type GeographicBounds, type GeographicSource } from './GeographicSource';
@@ -66,6 +67,7 @@ export class PlayableWorld implements GeographicSource,ActiveWorldGeography {
   readonly riverLodBasins:number[];
   readonly bounds:GeographicBounds;readonly seaLevel:number;
   private readonly lakes:Lake[]=[];private townHeight=0;
+  private palaceApproachGrade?:PalaceApproachGrade;
   private readonly riverBasins:LakeWaterDomain[]=[];
   private readonly lowlandLakes:LakeWaterDomain[]=[];
   private rivers!:StudioRivers;
@@ -171,6 +173,7 @@ export class PlayableWorld implements GeographicSource,ActiveWorldGeography {
     await world.prepareAround(world.town.x,world.town.z);
     world.townHeight=scaffold.heightAt(world.town.x,world.town.z-23);
     world.brisaliaPalace.groundHeight=scaffold.heightAt(BRISALIA_PALACE_SITE.x,BRISALIA_PALACE_SITE.z-28*PALACE_SCALE)+.6*PALACE_SCALE;
+    world.palaceApproachGrade=new PalaceApproachGrade((x,z)=>world.surface.heightAt(x,z));
     world.addVegetationRoutes([PALACE_APPROACH]);
     for(let z=world.town.z+200;z<world.town.z+2400;z+=4){
       if(world.heightAt(world.dock.x,z)<world.seaLevel+.4){world.dock.z=z-8;break;}
@@ -219,7 +222,8 @@ export class PlayableWorld implements GeographicSource,ActiveWorldGeography {
     const trail=crisolTrailAt(x,z);
     if(trail)height+=(trail.height-height)*trail.weight;
     height=palaceSiteHeight(x,z,caveApproachHeight(x,z,height,(gx,gz)=>this.scaffold.heightAt(gx,gz)),this.brisaliaPalace.groundHeight);
-    return brisaliaLandingGround(localX,localZ,height,this.townHeight,this.seaLevel);
+    height=brisaliaLandingGround(localX,localZ,height,this.townHeight,this.seaLevel);
+    return this.palaceApproachGrade?.heightAt(x,z,height,brisaliaStreetClearance(localX,localZ),brisaliaFoundationClearance(localX,localZ))??height;
   }
   desertAt(x:number,z:number):number{return ocasoDesertAt(x,z);}
   weightsAt(x:number,z:number,height:number,slope:number,field=this.waterFieldAt(x,z)){

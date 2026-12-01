@@ -5,6 +5,11 @@ const {sampleClimate,getSeason,SEASONS,WEATHERS,getWeatherForTime}=model;
 assert.equal(sampleClimate(9).hour,9,'new game starts at 9 AM');
 assert.equal(sampleClimate(12).dayLight,1);
 assert.equal(sampleClimate(0).dayLight,0);
+const autumnNight=sampleClimate(26*24+19+9/60,'clear');
+const cloudyNight=sampleClimate(26*24+19+9/60,'overcast');
+assert.equal(autumnNight.night,1,'Brisalia is moonlit at 19:09 in autumn');
+assert.ok(autumnNight.skyHorizon[2]>autumnNight.skyHorizon[0]*2,'the clear night horizon is blue');
+assert.ok(cloudyNight.skyHorizon.every((v,i)=>v<=autumnNight.skyHorizon[i]),'cloud cover darkens the night horizon');
 for(let n=0;n<SEASONS.length;n++){
   assert.equal(getSeason(n*12),SEASONS[n]);
   assert.equal(getSeason(n*12+11),SEASONS[n]);

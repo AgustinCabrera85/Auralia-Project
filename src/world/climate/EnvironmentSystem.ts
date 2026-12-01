@@ -1,4 +1,4 @@
-import { Color3, Color4, DirectionalLight, HemisphericLight, Scene, Vector3, type ArcRotateCamera } from '@babylonjs/core';
+import { Color3, DirectionalLight, HemisphericLight, Scene, Vector3, type ArcRotateCamera } from '@babylonjs/core';
 import {
   sampleClimate, SEASONS, SEASON_LABELS, WEATHERS, WEATHER_LABELS,
   REAL_SECONDS_PER_GAME_DAY, START_HOUR,
@@ -12,6 +12,8 @@ import { LANDSCAPE_ATMOSPHERE_CONFIG } from '../LandscapeAtmosphere';
 import { getAuraliaWind, type AuraliaWindState } from '../AuraliaWindSystem';
 import { getAuraliaTreeColors, type AuraliaTreeColors } from '../AuraliaFoliageWind';
 import { updateSeasonalIvy } from '../materials/SeasonalIvyMaterial';
+import { updateGroundSky } from '../materials/OutdoorGroundLight';
+import { setLightEnabled } from '../SceneLightBudget';
 
 /** One shared environmental clock for every playable zone of Auralia. */
 export class EnvironmentSystem {
@@ -54,7 +56,7 @@ export class EnvironmentSystem {
     this.sky=new SkyDome(scene,camera);
     // One cool directional fill follows the moon; it needs no shadow map.
     this.moon=new DirectionalLight('luz-lunar',new Vector3(0,-1,0),scene);
-    this.moon.diffuse=new Color3(.48,.63,.90);
+    this.moon.diffuse=new Color3(.26,.48,.86);
     this.moon.specular=new Color3(.14,.19,.28);
     this.moon.intensity=0;
     this.precipitation=new Precipitation(scene,camera);
@@ -91,7 +93,7 @@ export class EnvironmentSystem {
     this.elapsed+=step*this.clockScale*24/REAL_SECONDS_PER_GAME_DAY;
     this.current=sampleClimate(this.elapsed,this.forcedWeather);
     const frame=this.current,weather=frame.weatherMix;
-    this.treeColors.update(frame.season,step);
+    this.treeColors.update(frame.season,step,frame.night);
     updateSeasonalIvy(this.scene,frame);
     // Clear weather preserves the existing breeze; storms raise its baseline.
     // The scene wind controller layers its short gusts on top in one update.
@@ -114,8 +116,9 @@ export class EnvironmentSystem {
     // position in the dome. Clouds and storms dim its restrained night fill.
     this.moon.direction.set(frame.sunDirection[0],frame.sunDirection[1],frame.sunDirection[2]);
     const moonHeight=Math.max(0,-frame.sunHeight);
-    this.moon.intensity=.18*frame.night*Math.min(1,moonHeight/.25)*
-      (1-weather.darken*.78)*(1-weather.cloud*.42);
+    this.moon.intensity=.21*frame.night*Math.min(1,moonHeight/.34)*
+      (1-weather.darken*.78)*(1-weather.cloud*.55);
+    updateGroundSky(this.scene,frame,this.moon.intensity);
     // Gentle broad illumination changes as animated cloud bands pass overhead.
     // This avoids expensive shadow-maps for the whole streamed world.
     const cloudShadow=weather.cloud*.14*(.5+.5*Math.sin(this.animationSeconds*.055+
@@ -124,14 +127,21 @@ export class EnvironmentSystem {
       (1-weather.darken*.72)*(1-cloudShadow)+this.flash*.23;
     const sun=frame.sunColor;
     this.sun.diffuse.set(sun[0],sun[1],sun[2]);
-    this.hemi.intensity=this.originalHemiIntensity*(.37+.63*frame.dayLight)*(1-weather.darken*.40)+this.flash*.12;
-    this.hemi.diffuse=Color3.Lerp(new Color3(.43,.53,.74),new Color3(.95,.97,1),frame.dayLight);
-    this.hemi.groundColor=Color3.Lerp(new Color3(.14,.18,.26),new Color3(.48,.55,.62),frame.dayLight);
+    const fill=(.37+.63*frame.dayLight)*(1-.66*frame.night);
+    this.hemi.intensity=this.originalHemiIntensity*fill*(1-weather.darken*.40)+this.flash*.12;
+    const daylight=frame.dayLight;
+    this.hemi.diffuse.set(.25+.70*daylight,.42+.55*daylight,.72+.28*daylight);
+    this.hemi.groundColor.set(.065+.415*daylight,.10+.45*daylight,.19+.43*daylight);
+    // Sheltered realms own their lights. Outside, zero-energy lights need no
+    // material slot; the guarded switch only resyncs meshes at the horizon.
+    if(!this.sheltered){
+      setLightEnabled(this.sun,frame.dayLight>.001);
+      setLightEnabled(this.moon,this.moon.intensity>.001);
+    }
     const h=frame.skyHorizon;
-    const fog=new Color3(h[0],h[1],h[2]);
-    this.scene.fogColor=fog;
+    this.scene.fogColor.set(h[0],h[1],h[2]);
     this.scene.fogDensity=LANDSCAPE_ATMOSPHERE_CONFIG.fogDensity*weather.fog*(1+.13*frame.twilight);
-    this.scene.clearColor=new Color4(h[0],h[1],h[2],1);
+    this.scene.clearColor.set(h[0],h[1],h[2],1);
     this.updateDebugPanel(step);
     return frame;
   }

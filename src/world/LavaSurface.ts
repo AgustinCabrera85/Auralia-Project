@@ -20,6 +20,26 @@ export const BASALT_FIELD_GLSL = `
     return crown*(.16+.17*f.slab.g+.22*f.slab.r)*(1.-.4*f.fusion);
   }`;
 
+/** Gravity-aligned flow for the vertical curtains. Kept separate from the slow
+ * eddies in the horizontal pools, with matching heat in both shader stages. */
+export const LAVA_FALL_GLSL = `
+  float lavaFallHeat(float u,float y,float seconds){
+    float core=clamp(1.-2.*abs(u-.5),0.,1.);
+    return .63+.34*core*core+.035*sin(y*.21+seconds*.15);
+  }
+  vec3 fallingCurrent(sampler2D melt,vec2 p,float travel){
+    float down=p.y-travel;
+    float bend=.065*sin(down*.53)+.032*sin(down*1.17+p.x*1.4);
+    vec2 uv=vec2(p.x*.48+bend,down*.044);
+    vec3 grain=texture2D(melt,uv).rgb;
+    vec3 secondary=texture2D(melt,uv*vec2(1.73,.79)+vec2(.27,-travel*.009)).rgb;
+    float ropes=.5+.5*sin(p.x*7.4+bend*8.+.65*sin(p.x*2.7+down*.16));
+    float temperature=clamp(.42*grain.r+.20*secondary.g+.38*ropes,0.,1.);
+    vec3 warm=mix(vec3(.48,.018,.001),vec3(1.,.21,.008),smoothstep(.12,.69,temperature));
+    return mix(warm,vec3(1.,.63,.10),smoothstep(.74,1.,temperature)*.8);
+  }
+`;
+
 export const LAVA_SURFACE_GLSL = BASALT_FIELD_GLSL+`
   vec2 basaltSeed(vec2 id) {
     vec3 h = fract(vec3(id.xyx)*vec3(.1031,.1030,.0973));

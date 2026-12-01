@@ -195,7 +195,7 @@ void main(void){
   float shade=(.80+.17*lit-.12*underside-.08*thickness*(1.0-lit))
     *(1.0-uStorm*.18);
   float pale=dot(paint,vec3(.30,.59,.11));
-  vec3 nightPaint=vec3(pale)*vec3(.30,.38,.52);
+  vec3 nightPaint=vec3(pale)*vec3(.13,.20,.32);
   vec3 color=mix(nightPaint,paint,uDayLight)*shade;
   color=mix(color,color*uCloudColor, .30);
   // Brighten the dark painted contour and let the soft alpha carry the edge.

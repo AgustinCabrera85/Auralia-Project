@@ -4,6 +4,7 @@ import type { TraversalWorld } from '../game/CharacterTraversalController';
 import { TRAVERSAL } from '../game/traversalRules';
 import { RockColliderSystem } from './RockColliderSystem';
 import { repairIgneousFloors } from './IgneousGeometry';
+import { shapeLavaFalls } from './LavaFallGeometry';
 import { IgneousCrystal } from './IgneousCrystal';
 import { ASSET_CATALOG } from './assetCatalog';
 import { setMaterialLightBudget } from './SceneLightBudget';
@@ -103,6 +104,7 @@ export class IgneousRealm {
       imported.computeWorldMatrix(true);
       this.conversion.copyFrom(imported.getWorldMatrix());this.conversion.invertToRef(this.inverse);
       repairIgneousFloors(assets.container.meshes.filter((mesh):mesh is B.Mesh=>mesh instanceof B.Mesh));
+      shapeLavaFalls(assets.container.meshes.filter((mesh):mesh is B.Mesh=>mesh instanceof B.Mesh));
       for(const def of this.meta.gates){
         const node=[...assets.container.transformNodes,...assets.container.meshes].find(n=>n.name===def.node);
         if(node)this.gates.push({node,definition:def,origin:node.position.clone()});

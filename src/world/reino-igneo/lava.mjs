@@ -1,6 +1,6 @@
 "use strict";
 import { createLavaTextures } from '../LavaTextures.ts';
-import { LAVA_SURFACE_GLSL } from '../LavaSurface.ts';
+import { BASALT_FIELD_GLSL, LAVA_FALL_GLSL, LAVA_SURFACE_GLSL } from '../LavaSurface.ts';
 
 // PBR mapping and thermal control for the pools and falling sheets in the realm.
 const LavaRocosa = (() => {
@@ -20,22 +20,39 @@ const LavaRocosa = (() => {
       options,
       setTime(seconds) { clock.time = Number(seconds); },
       pause(value = true) { clock.paused = Boolean(value); },
-      status() { const {rockTexture,flowTexture,...values}=options;return {version: 4, time: clock.time, paused: clock.paused, ...values}; }
+      status() { const {rockTexture,flowTexture,...values}=options;return {version: 5, time: clock.time, paused: clock.paused, ...values}; }
     };
     const observer = scene.onBeforeRenderObservable.add(() => {
       if (!clock.paused) clock.time += Math.min(scene.getEngine().getDeltaTime(), 100) / 1000;
     });
     const vertex = {
-      CUSTOM_VERTEX_DEFINITIONS: "varying vec2 vLavaUV;",
+      CUSTOM_VERTEX_DEFINITIONS: `varying vec2 vLavaUV; varying float vLavaHeight;
+        uniform sampler2D lavaRock;
+        ${BASALT_FIELD_GLSL}
+        ${LAVA_FALL_GLSL}`,
+      CUSTOM_VERTEX_UPDATE_POSITION: `
+        vLavaHeight=-positionUpdated.y;
+        if(lavaMapping.x>.5){
+          vec2 p=vec2(uv.x*lavaDimensions.x,vLavaHeight);
+          float raftTravel=lavaTime*lavaSettings.x*lavaRafts.y;
+          vec2 raft=(p-vec2(0.,raftTravel))*lavaSettings.z*vec2(.65,.27);
+          BasaltField plate=basaltField(lavaRock,raft,lavaTime,lavaFallHeat(uv.x,p.y,lavaTime));
+          float bevel=basaltHeight(plate);
+          float wave=.028*sin(p.y*2.1-lavaTime*lavaSettings.x*2.1+p.x*1.8);
+          positionUpdated+=normalUpdated*(bevel+wave);
+        }
+      `,
       CUSTOM_VERTEX_MAIN_END: "vLavaUV = uv;"
     };
     const fragment = {
       CUSTOM_FRAGMENT_DEFINITIONS: `
         varying vec2 vLavaUV;
+        varying float vLavaHeight;
         uniform sampler2D lavaRock;
         uniform sampler2D lavaField;
         uniform sampler2D lavaMelt;
         ${LAVA_SURFACE_GLSL}
+        ${LAVA_FALL_GLSL}
         float lavaHash(vec2 p) {
           vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
           q += dot(q, q.yzx + 33.33);
@@ -59,7 +76,7 @@ const LavaRocosa = (() => {
         // Some exported falls have an entire vertical strip clamped to V=.001.
         // A metric height coordinate keeps the same texel density along every fall.
         vec2 lavaLocal=vec2(vLavaUV.x,1.0-vLavaUV.y);
-        if(lavaMapping.x>.5) lavaLocal.y=-(vPositionW.y-lavaMapping.z)/lavaMapping.y/lavaDimensions.y;
+        if(lavaMapping.x>.5) lavaLocal.y=vLavaHeight/lavaDimensions.y;
         vec2 lavaPosition=lavaLocal*lavaDimensions.xy;
         float lavaShoreCenter=.5+.047*sin(lavaPosition.y*.73)
           +.043*(lavaFbm(vec2(lavaPosition.y*.39,2.7))-.5);
@@ -67,7 +84,7 @@ const LavaRocosa = (() => {
           +.024*sin(lavaPosition.y*1.43);
         float lavaSide=1.0-smoothstep(lavaShoreWidth-.035,lavaShoreWidth,
           abs(lavaLocal.x-lavaShoreCenter));
-        if(lavaSettings.w>.5 && lavaSide<.32) discard;
+        if(lavaMapping.x<.5 && lavaSettings.w>.5 && lavaSide<.32) discard;
 
         float lane=clamp(1.-2.*abs(lavaLocal.x-.5),0.,1.);
         float raftTravel=lavaTime*lavaSettings.x*lavaRafts.y;
@@ -78,15 +95,18 @@ const LavaRocosa = (() => {
         float pulse=.5+.5*sin(lavaTime*.15+6.283*control.g);
         float heat=clamp(.12+(1.-control.r)*(.31+.32*pulse)*lavaSettings.y
           +lavaMapping.x*lane*lane*.56,0.,1.);
-        BasaltBlock block=basaltBlocks(lavaRock,raftPosition*.43,lavaTime,heat);
+        if(lavaMapping.x>.5)heat=lavaFallHeat(lavaLocal.x,lavaPosition.y,lavaTime);
+        vec2 blockPosition=raftPosition*(lavaMapping.x>.5?vec2(.65,.27):vec2(.43));
+        BasaltBlock block=basaltBlocks(lavaRock,blockPosition,lavaTime,heat);
         float lavaSolid=block.cover;
         vec3 lavaStone=toLinearSpace(block.stone)*lavaRafts.x;
         vec2 currentUV=lavaPosition*vec2(.17,.135);
         float travel=lavaTime*lavaSettings.x*.135;
         vec3 stream=moltenCurrent(lavaMelt,currentUV,travel);
+        if(lavaMapping.x>.5)stream=fallingCurrent(lavaMelt,lavaPosition,lavaTime*lavaSettings.x*1.8);
         vec3 lavaRadiance=toLinearSpace(stream)*lavaDimensions.z;
         vec3 lavaEmission=lavaRadiance*((1.-lavaSolid)+vec3(.19,.075,.03)*block.lip);
-        float bankDistance=lavaShoreWidth-abs(lavaLocal.x-lavaShoreCenter);
+        float bankDistance=lavaMapping.x>.5?min(lavaLocal.x,1.-lavaLocal.x):lavaShoreWidth-abs(lavaLocal.x-lavaShoreCenter);
         if(lavaSettings.w>.5)lavaEmission*=mix(.09,1.,smoothstep(.012,.10,bankDistance));
         surfaceAlbedo=mix(vec3(.075,.008,.001),lavaStone,lavaSolid);
 
@@ -123,6 +143,7 @@ const LavaRocosa = (() => {
         return {ubo:[{name:"lavaTime",size:1,type:"float"},{name:"lavaSettings",size:4,type:"vec4"},
           {name:"lavaDimensions",size:4,type:"vec4"},{name:"lavaRafts",size:4,type:"vec4"},
           {name:"lavaMapping",size:4,type:"vec4"}],
+          vertex:"uniform float lavaTime;\nuniform vec4 lavaSettings;\nuniform vec4 lavaDimensions;\nuniform vec4 lavaRafts;\nuniform vec4 lavaMapping;",
           fragment:"uniform float lavaTime;\nuniform vec4 lavaSettings;\nuniform vec4 lavaDimensions;\nuniform vec4 lavaRafts;\nuniform vec4 lavaMapping;"};
       }
       hardBindForSubMesh(buffer) { buffer.updateFloat("lavaTime",clock.time); }

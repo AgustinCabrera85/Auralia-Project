@@ -65,19 +65,22 @@ colors.update('autumn',.1);
 assert.ok(colors.autumnAmount>0&&colors.autumnAmount<1,'autumn enters smoothly');
 for(let i=0;i<40;i++)colors.update('autumn',.1);
 assert.equal(colors.autumnAmount,1);
-const uniforms={};
-autumn.hardBindForSubMesh(null,scene,engine,{effect:{setFloat:(key,value)=>uniforms[key]=value}});
-assert.equal(uniforms.aurTreeAutumn,1);
-assert.equal(uniforms.aurTreeGreenOnly,0);
+function canopySeason(plugin){
+  let season;
+  const effect={setFloat3(key,...values){if(key==='aurTreeSeason')season=values;}};
+  plugin.hardBindForSubMesh(null,scene,engine,{effect});
+  return season;
+}
+assert.deepEqual(canopySeason(autumn),[1,0,0]);
+colors.update('autumn',.1,1);
+assert.deepEqual(canopySeason(autumn),[1,0,1],'moonlight reaches autumn leaves after sunset');
 const lateLeaves=mesh('Auralia_V4_Leaves_late_lod');
 wind.register([lateLeaves],'v3TreeWillowWeeping');
-lateLeaves.material.pluginManager.getPlugin('AuraliaAutumnCanopy')
-  .hardBindForSubMesh(null,scene,engine,{effect:{setFloat:(key,value)=>uniforms[key]=value}});
-assert.equal(uniforms.aurTreeAutumn,1,'late GLB/LOD imports immediately share the autumn state');
+assert.deepEqual(canopySeason(lateLeaves.material.pluginManager.getPlugin('AuraliaAutumnCanopy')),
+  [1,0,1],'late GLB/LOD imports immediately share the season and the moonlight');
 const oldTree=mesh('original-shared-atlas');wind.register([oldTree],'arbolito1');
-oldTree.material.pluginManager.getPlugin('AuraliaAutumnCanopy')
-  .hardBindForSubMesh(null,scene,engine,{effect:{setFloat:(key,value)=>uniforms[key]=value}});
-assert.equal(uniforms.aurTreeGreenOnly,1,'original harvestable trees protect the brown pixels in their atlas');
+assert.deepEqual(canopySeason(oldTree.material.pluginManager.getPlugin('AuraliaAutumnCanopy')),
+  [1,1,1],'original harvestable trees protect the brown pixels in their atlas');
 for(let i=0;i<40;i++)colors.update('spring',.1);
 assert.equal(colors.autumnAmount,0,'spring restores the original unmodified material colour');
 assert.ok(grass.material.pluginManager.getPlugin('AuraliaGroundWind')

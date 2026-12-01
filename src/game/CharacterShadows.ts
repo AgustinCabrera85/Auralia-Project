@@ -28,6 +28,7 @@ export class CharacterShadows {
   private contactFrame=-1;
   private nextTerrainCheck=0;
   private readonly lastFocus=new Vector3(Infinity,Infinity,Infinity);
+  private readonly direction=new Vector3();
 
   static forScene(scene:Scene){return owners.get(scene);}
 
@@ -95,12 +96,18 @@ export class CharacterShadows {
 
   update(player:Vector3,dog:Vector3|undefined,sunlit=true,ground?:HeightProbe):void{
     this.sun.shadowEnabled=sunlit&&this.sun.direction.y<-.08&&this.sun.intensity>.08;
-    const center=dog&&Vector3.DistanceSquared(player,dog)<400?Vector3.Center(player,dog):player;
-    const direction=this.sun.direction.normalizeToNew();
-    this.sun.position.copyFrom(center).subtractInPlace(direction.scale(60));
+    if(!this.sun.shadowEnabled){
+      for(const actor of this.actors)this.setSheltered(actor,false);
+      this.nextTerrainCheck=0;
+      return;
+    }
+    if(dog&&Vector3.DistanceSquared(player,dog)<400)Vector3.CenterToRef(player,dog,this.sun.position);
+    else this.sun.position.copyFrom(player);
+    const direction=this.sun.direction.normalizeToRef(this.direction);
+    direction.scaleAndAddToRef(-60,this.sun.position);
     this.sun.position.y+=1.5;
     const now=performance.now();
-    if(!ground||!this.sun.shadowEnabled){
+    if(!ground){
       for(const actor of this.actors)this.setSheltered(actor,false);
       this.nextTerrainCheck=0;
     }else if(now>=this.nextTerrainCheck||Vector3.DistanceSquared(player,this.lastFocus)>16){

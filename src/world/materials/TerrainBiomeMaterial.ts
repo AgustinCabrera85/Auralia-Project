@@ -11,6 +11,7 @@ import { OCASO_DESERT_GLSL } from '../geography/OcasoDesert';
 import { bindCharacterShadow, CHARACTER_SHADOW_GLSL, CHARACTER_SHADOW_UNIFORMS } from './CharacterShadowSampling';
 import { MOUNTAIN_APPEARANCE_GLSL } from './MountainAppearance';
 import { TerrainRoadPaint, ROAD_GLSL, ROAD_UNIFORMS, ROAD_SAMPLERS } from './TerrainRoadPaint';
+import { bindGroundLight, GROUND_LIGHT_FRAGMENT, GROUND_LIGHT_UNIFORMS, GROUND_LIGHT_VERTEX } from './OutdoorGroundLight';
 import { bindRiverBasins, RIVER_DISTANCE_GLSL, RIVER_TERRAIN_VERTEX, RIVER_TERRAIN_FRAGMENT } from '../water/DistantRiver';
 
 const SHADER='auraliaBiomeTerrain';
@@ -31,10 +32,12 @@ varying vec4 vWeights;
 varying vec3 vExtras;
 ${RIVER_DISTANCE_GLSL}
 ${RIVER_TERRAIN_VERTEX}
+${GROUND_LIGHT_VERTEX}
 void main(){
   vec3 p=riverTerrainPosition(position,world);
   vWorldPos=(world*vec4(p,1.0)).xyz;
   vNormal=normalize(mat3(world)*normal);
+  vLanternLight=lanternLightAt(vWorldPos,vNormal);
   vWeights=color;vExtras=uv;
   gl_Position=worldViewProjection*vec4(p,1.0);
 }`;
@@ -59,6 +62,7 @@ uniform float fogDensity;
 uniform float macroStrength;
 uniform float waterTime;
 uniform float legacyGeography;
+${GROUND_LIGHT_FRAGMENT}
 ${RIVER_DISTANCE_GLSL}
 ${RIVER_TERRAIN_FRAGMENT}
 ${ROAD_GLSL}
@@ -216,12 +220,15 @@ void main(){
     normal=mix(normal,tangentNormal(normalize(detail),dpdx.xz/7.27,dpdy.xz/7.27),road.a);
     roughness=mix(roughness,.92,road.a);
   }
-  vec3 N=normalize(normal),L=normalize(sunDirection),V=normalize(cameraPosition-vWorldPos);
+  vec3 N=normalize(normal);
   float ambient=clamp(.65+.25*N.y,.36,1.0)*characterAmbientVisibility(vWorldPos,geometricNormal);
-  float sunVisibility=characterSunVisibility(vWorldPos);
-  vec3 lit=albedo*(vec3(.46,.51,.54)*ambient+sunColor*max(dot(N,L),0.0)*sunVisibility);
-  vec3 H=normalize(V+L);
-  lit+=sunColor*pow(max(dot(N,H),0.0),mix(100.0,6.0,roughness))*(1.0-roughness)*.20*sunVisibility;
+  vec3 lit=nightGround(albedo,N,vec3(.46,.51,.54)*ambient);
+  if(sunColor.r>0.0){
+    float sunVisibility=characterSunVisibility(vWorldPos);
+    vec3 H=normalize(normalize(cameraPosition-vWorldPos)+sunDirection);
+    float shine=pow(max(dot(N,H),0.0),mix(100.0,6.0,roughness))*(1.0-roughness)*.20;
+    lit+=sunColor*(albedo*max(dot(N,sunDirection),0.0)+shine)*sunVisibility;
+  }
   float broad=noise(p*.009)*.65+noise(p*.027)*.35;
   lit*=1.0+macroStrength*(broad-.5)*2.0;
   lit+=emission;
@@ -255,7 +262,7 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,u
   const material=new ShaderMaterial('auralia-biome-terrain',scene,{vertex:SHADER,fragment:SHADER},{
     attributes:['position','normal','color','uv',...(distantRivers?['riverDepth']:[])],
     defines:distantRivers?['#define DISTANT_RIVERS']:[],
-    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography','riverBasins',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS],
+    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography','riverBasins',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
     samplers:['biomeAlbedos','biomeNormals','bedCaustics','characterShadowMap',...ROAD_SAMPLERS]});
   const roads=new TerrainRoadPaint(scene,material);
   if(distantRivers)bindRiverBasins(material);
@@ -282,6 +289,7 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,u
   const direction=new Vector3(.5,1,-.4),color=new Color3(.88,.82,.72);
   const observer=scene.onBeforeRenderObservable.add(()=>{
     bindCharacterShadow(material,scene);
+    bindGroundLight(material,scene);
     if(light){direction.copyFrom(light.direction).scaleInPlace(-1).normalize();color.copyFrom(light.diffuse).scaleInPlace(light.intensity*.65);}
     material.setVector3('sunDirection',direction);material.setColor3('sunColor',color);
     material.setFloat('waterTime',performance.now()*.001);

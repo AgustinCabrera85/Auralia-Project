@@ -34,6 +34,7 @@ uniform vec3 uSunDir;
 uniform vec3 uMoonDir;
 uniform float uCloud;
 uniform float uNight;
+uniform float uTwilight;
 uniform float uFlash;
 ${NOISE_CLOUD_FUNCTIONS}
 
@@ -50,22 +51,28 @@ void main(void){
   col=mix(col,uSkyHorizon,horizonHaze*.56);
 
   // Stars, sun and moon remain world-aligned. Clouds occlude them below.
-  vec3 cell=floor(d*290.0);
-  vec3 intra=fract(d*290.0)-.5;
-  float sparkle=step(.9992,hash31(cell))*(1.0-smoothstep(.11,.48,length(intra)));
-  col+=vec3(.62,.78,1.0)*sparkle*uNight*.9;
-  float towardSun=dot(d,normalize(uSunDir));
-  float sunHalo=pow(max(towardSun,0.0),18.0)*.23+
-    pow(max(towardSun,0.0),95.0)*.25;
-  float sunDisc=smoothstep(.99930,.99965,towardSun);
-  float sunCore=smoothstep(.99976,.99990,towardSun);
-  col+=uSunColor*(sunHalo+sunDisc*.88+sunCore*.48)*(1.0-uNight);
-  float towardMoon=dot(d,normalize(uMoonDir));
-  float moonHalo=pow(max(towardMoon,0.0),28.0)*.15+
-    pow(max(towardMoon,0.0),135.0)*.18;
-  float moonDisc=smoothstep(.99928,.99964,towardMoon);
-  float moonCore=smoothstep(.99975,.99991,towardMoon);
-  col+=vec3(.70,.82,1.0)*(moonHalo+moonDisc*.72+moonCore*.30)*uNight;
+  float towardSun=dot(d,uSunDir);
+  if(uTwilight>0.0){
+    col+=vec3(.35,.115,.045)*uTwilight*pow(max(towardSun,0.0),4.0)*
+      smoothstep(.0,.05,elevation)*(1.0-smoothstep(.07,.49,elevation))*(1.0-.7*uCloud);
+  }
+  if(uNight<1.0){
+    float sunHalo=pow(max(towardSun,0.0),18.0)*.23+pow(max(towardSun,0.0),95.0)*.25;
+    float sunDisc=smoothstep(.99930,.99965,towardSun);
+    float sunCore=smoothstep(.99976,.99990,towardSun);
+    col+=uSunColor*(sunHalo+sunDisc*.88+sunCore*.48)*(1.0-uNight);
+  }
+  if(uNight>0.0){
+    vec3 cell=floor(d*290.0);
+    vec3 intra=fract(d*290.0)-.5;
+    float sparkle=smoothstep(.9981,.9998,hash31(cell))*(1.0-smoothstep(.08,.47,length(intra)));
+    col+=vec3(.69,.81,1.0)*sparkle*uNight*smoothstep(.015,.18,elevation)*(1.0-.72*uCloud);
+    float towardMoon=dot(d,uMoonDir);
+    float moonHalo=pow(max(towardMoon,0.0),28.0)*.15+pow(max(towardMoon,0.0),135.0)*.18;
+    float moonDisc=smoothstep(.99928,.99964,towardMoon);
+    float moonCore=smoothstep(.99975,.99991,towardMoon);
+    col+=vec3(.70,.82,1.0)*(moonHalo+moonDisc*.72+moonCore*.30)*uNight;
+  }
 
   // Weather can tint the air without drawing a second family of cloud shapes.
   float weatherHaze=smoothstep(.65,.99,uCloud)*smoothstep(.0,.23,d.y);
@@ -124,7 +131,7 @@ export class SkyDome {
       {vertex:'auraliaClimateSky',fragment:'auraliaClimateSky'},
       {attributes:['position'],uniforms:[
         'worldViewProjection','uSkyTop','uSkyHorizon','uCloudColor','uSunColor',
-        'uSunDir','uMoonDir','uCloud','uNight','uFlash',
+        'uSunDir','uMoonDir','uCloud','uNight','uTwilight','uFlash',
         'uCloudEnabled','uCloudAmount','uCloudStorm','uCloudSteps',
         'uCloudSeconds','uCloudWind','uCloudFlow','uCloudDay','uCloudNight','uCloudTwilight'
       ],samplers:['uCloudField']});
@@ -180,6 +187,7 @@ export class SkyDome {
     this.material.setVector3('uMoonDir',this.moonDir);
     this.material.setFloat('uCloud',frame.weatherMix.cloud);
     this.material.setFloat('uNight',frame.night);
+    this.material.setFloat('uTwilight',frame.twilight);
     this.material.setFloat('uFlash',flash);
 
     this.pieces?.update(frame,animationSeconds);

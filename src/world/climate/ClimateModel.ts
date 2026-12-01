@@ -123,14 +123,14 @@ export function sampleClimate(hoursElapsed:number,forcedWeather:Weather|null=nul
   const weather=forcedWeather??(transition<.5?prev:next);
   const weatherMix=forcedWeather?WEATHER_PROPERTIES[forcedWeather]:mixWeather(prev,next,transition);
 
-  let skyTop=color([.012,.03,.085],baseTop,dayLight);
-  let skyHorizon=color([.06,.10,.17],baseHorizon,dayLight);
+  let skyTop=color([.009,.018,.050],baseTop,dayLight);
+  let skyHorizon=color([.044,.077,.132],baseHorizon,dayLight);
   const sunsetTint:RGB=[1,.40,.18];
-  skyHorizon=color(skyHorizon,sunsetTint,twilight*.56);
-  const rainHorizon:RGB=[.28,.35,.46];
-  skyTop=color(skyTop,[.14,.18,.27],weatherMix.darken*.84);
+  skyHorizon=color(skyHorizon,sunsetTint,twilight*(.18+.38*dayLight));
+  const rainHorizon=color([.032,.050,.082],[.28,.35,.46],dayLight);
+  skyTop=color(skyTop,color([.007,.013,.028],[.14,.18,.27],dayLight),weatherMix.darken*.84);
   skyHorizon=color(skyHorizon,rainHorizon,weatherMix.darken*.72);
-  const cloudColor=color([.22,.28,.36],[.96,.97,.99],dayLight*(1-weatherMix.darken*.82));
+  const cloudColor=color([.095,.15,.24],[.96,.97,.99],dayLight*(1-weatherMix.darken*.82));
   const sunColor=color([1,.89,.72],[1,.62,.34],twilight);
   return {
     elapsedHours,hour,day,season,weather,sunDirection,sunHeight,dayLight,night,twilight,

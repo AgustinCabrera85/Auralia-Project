@@ -15,7 +15,7 @@
  system.update(0,position,w.player,1);check([...system.lamps.values()].every(l=>!l.light.isEnabled()),'Daytime lights off');
  system.update(1,position,w.player,1);
  const active=[...system.lamps.values()].filter(l=>l.light.isEnabled());
- check(active.length>0&&active.length<=6,'Night light budget');
+ check(active.length>0&&active.length<=3,'Night light budget');
  check(system.lamps.get('B19').light.intensity>0,'Nearby doorway lit');
  for(const {light,receivers} of active){
   for(const mesh of receivers){
@@ -41,5 +41,5 @@
   await window.__brisaliaRev3.render();return {id,hour,night:w.climate.frame.night};
  };
  await window.__brisaliaLanternView('B19');
- return {count:27,dayOff:true,nightActive:active.length,maxActive:6,distanceOff:true,mounts};
+ return {count:27,dayOff:true,nightActive:active.length,maxActive:3,distanceOff:true,mounts};
 })()

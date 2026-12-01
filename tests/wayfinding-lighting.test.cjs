@@ -3,6 +3,7 @@ const {DirectionalLight,HemisphericLight,Light,MeshBuilder,NullEngine,PBRMateria
   StandardMaterial,TransformNode,Vector3}=require('@babylonjs/core');
 const {WayfindingSystem}=require('../.test-build/world/WayfindingSystem.js');
 const {sampleClimate}=require('../.test-build/world/climate/ClimateModel.js');
+const {bindGroundLight,updateGroundSky}=require('../.test-build/world/materials/OutdoorGroundLight.js');
 
 (async()=>{
   const engine=new NullEngine(),scene=new Scene(engine),parent=new TransformNode('town',scene);
@@ -49,10 +50,25 @@ const {sampleClimate}=require('../.test-build/world/climate/ClimateModel.js');
   assert.equal(terrain.material.maxSimultaneousLights,4,'Terrain shader budget is unchanged');
   system.update(sampleClimate(0,'clear').night,focus);
   assert.ok(active().every(l=>l.light.intensity===60&&l.characterLight.intensity===1.5),'Full night intensity');
+  const ground={};
+  const record=(name,value)=>{ground[name]=value;};
+  const material={setVector4:record,setInt:record,setArray4:record};
+  updateGroundSky(scene,sampleClimate(0,'clear'),.2);
+  bindGroundLight(material,scene);
+  assert.equal(ground.groundLampCount,2,'the ground reuses the physical lamps');
+  const lampX=active().map(({light})=>light.getAbsolutePosition().x);
+  assert.deepEqual([ground.groundLamps[0],ground.groundLamps[4]],lampX);
+  assert.ok(lampX.every(x=>x>990),'ground lamps include the town translation');
+  assert.equal(ground.groundLamps[3],60);
+  assert.equal(ground.groundLampBounds.x,Math.min(...lampX)-20);
+  assert.equal(ground.groundLampBounds.z,Math.max(...lampX)+20);
   const equipment=MeshBuilder.CreateBox('late-equipment',{},scene);equipment.parent=actor;equipment.material=new PBRMaterial('metal',scene);
   system.update(1,focus,.5);
   assert.equal(characterLights(equipment).length,2,'Equipment loaded later receives local light');
   system.update(sampleClimate(12,'clear').night,focus);
+  updateGroundSky(scene,sampleClimate(12,'clear'),0);
+  bindGroundLight(material,scene);
+  assert.equal(ground.groundLampCount,0,'daylight skips ground lamp sampling');
   assert.equal(characterLights(body).length,0,'Returning to daylight releases PBR light slots');
   assert.equal(characterLights(npcBody).length,0,'Returning to daylight releases NPC light slots');
   system.update(1,{x:1100,z:0});

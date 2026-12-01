@@ -63,7 +63,7 @@ export function brisaliaWayfinding(origin:{x:number;z:number}):WayfindingSite[]{
     {id:'south-bend',asset:'wayfindingPointer2',at:metric(-13.4,-6.6),junction:metric(-10,-10),location:'Camino sur',yaw:Math.PI,dest:['centro','salida']},
     {id:'central',asset:'wayfindingBoard',at:metric(20.7,-60),junction:metric(17,-65),location:'Cruce central',yaw:0,dest:['ribera','monasterio','taller']},
     {id:'central-lamp',asset:'wayfindingLamp',at:metric(23,-69),junction:metric(17,-65),location:'Cruce central',yaw:Math.PI,dest:[]},
-    {id:'upper-lane',asset:'wayfindingBoard',at:metric(-91.8,-99),junction:metric(-88,-95),location:'Camino Alto',yaw:2.8,dest:['monasterio','centro','posada']},
+    {id:'upper-lane',asset:'wayfindingBoard',at:metric(-100.5,-93),junction:metric(-94,-93),location:'Camino Alto',yaw:Math.PI/2,dest:['monasterio','centro','posada']},
     {id:'river-lane',asset:'wayfindingPointer1',at:metric(177,-48),junction:metric(178,-53),location:'Bajada al río',yaw:1.36,dest:['pesquero']},
   ];
   return sites.map(s=>{

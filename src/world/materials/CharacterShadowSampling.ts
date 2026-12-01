@@ -5,6 +5,7 @@ import { CharacterShadows } from '../../game/CharacterShadows';
 // same map as the PBR characters/props, including RGBA-packed WebGL1 fallback.
 export const CHARACTER_SHADOW_UNIFORMS=['characterShadowMatrix','characterShadowParams','shadowDepthSpan','shadowFrustumWidth','shadowFeet'];
 const emptyFeet:number[]=Array(24).fill(0);
+const noSunShadow=new Vector4(0,0,0,1);
 export const CHARACTER_SHADOW_GLSL=`
 uniform highp sampler2D characterShadowMap;
 uniform mat4 characterShadowMatrix;
@@ -64,12 +65,15 @@ export function bindCharacterShadow(material:ShaderMaterial,scene:Scene):void{
   const sun=characters ? characters.generator.getLight() as DirectionalLight :
     scene.lights.find((light):light is DirectionalLight=>light instanceof DirectionalLight);
   const generator=sun?.getShadowGenerator(),map=generator?.getShadowMap();
-  if(!sun||!generator||!map){material.setVector4('characterShadowParams',new Vector4(0,0,0,1));return;}
+  if(!sun||!generator||!map){material.setVector4('characterShadowParams',noSunShadow);return;}
   material.setTexture('characterShadowMap',map);
+  if(!scene.shadowsEnabled||!sun.shadowEnabled||!sun.isEnabled()){
+    material.setVector4('characterShadowParams',noSunShadow);return;
+  }
   material.setMatrix('characterShadowMatrix',generator.getTransformMatrix());
   const camera=scene.activeCamera;
   material.setFloat('shadowDepthSpan',Math.max(1,(sun.shadowMaxZ??camera?.maxZ??160)-(sun.shadowMinZ??camera?.minZ??1)));
   material.setFloat('shadowFrustumWidth',Math.max(1,sun.shadowFrustumSize||40));
-  material.setVector4('characterShadowParams',new Vector4(scene.shadowsEnabled&&sun.shadowEnabled?1:0,1/map.getSize().width,
+  material.setVector4('characterShadowParams',new Vector4(1,1/map.getSize().width,
     map.textureType===0?1:0,.18));
 }

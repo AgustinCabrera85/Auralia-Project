@@ -62,6 +62,8 @@
     "test:playable-world": "tsc --target ES2022 --module CommonJS --moduleResolution Node --skipLibCheck --outDir .test-build --rootDir src src/world/geography/PlayableWorld.ts src/world/geography/GeographicTraversal.ts src/world/VolcanicCaveSystem.ts src/world/TerrainStream.ts src/domain/GameStore.ts src/persistence/SaveRepository.ts && node tests/setup-cjs.cjs && node tests/playable-world.test.cjs",
     "test:abilities": "tsc --target ES2022 --module CommonJS --moduleResolution Node --skipLibCheck --outDir .test-build --rootDir src src/domain/abilities/AbilityManager.ts src/domain/abilities/forestRoots.ts src/domain/abilities/rootLean.ts src/game/abilities/RootsSurfaceAdapter.ts src/game/abilities/RootsCameraShake.ts src/domain/GameStore.ts src/persistence/SaveRepository.ts && node tests/setup-cjs.cjs && node tests/abilities.test.cjs",
     "test:brisalia-rev3": "node --experimental-transform-types tests/brisalia-rev3.test.mjs",
+    "test:brisalia-grading": "tsc --target ES2022 --module CommonJS --moduleResolution Node --skipLibCheck --outDir .test-build --rootDir src src/world/BrisaliaCherryTrees.ts src/world/geography/PlayableWorld.ts src/world/geography/GeographicTraversal.ts src/game/CharacterTraversalController.ts && node tests/setup-cjs.cjs && node tests/brisalia-grading.test.cjs",
+    "test:lava-falls": "node tests/lava-falls.test.mjs",
     "test:light-budget": "tsc --target ES2022 --module CommonJS --moduleResolution Node --skipLibCheck --outDir .test-build --rootDir src src/world/SceneLightBudget.ts && node tests/setup-cjs.cjs && node tests/scene-light-budget.test.mjs"
   },
   "dependencies": {

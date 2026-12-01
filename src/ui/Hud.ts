@@ -4,7 +4,7 @@ import { BRIDGE_DEFINITIONS, TUNNEL_LINKS, TUNNEL_NODES } from '../world/mountai
 import { GameStore, type Milestone } from '../domain/GameStore';
 import { nextBrisaliaSwordObjective } from '../domain/brisaliaSword';
 import { BUILD_CATALOG, RECIPES, costAsText, hasCost } from '../domain/recipes';
-import { EQUIPMENT_IDS, ITEM_ICON, ITEM_LABEL, MATERIALS,
+import { EQUIPMENT_IDS, ITEM_LABEL, MATERIALS,
   type BuildType, type EquipmentId, type Structure } from '../domain/types';
 import { islandOutline, LANDMARKS } from '../world/terrainData';
 import { MAIN_RIVER, LAKE_RESERVATIONS, STREAMS } from '../world/geographicFeatures';
@@ -19,7 +19,7 @@ import { readRenderQuality, RENDER_QUALITIES, type RenderQuality } from '../game
 import { AbilitiesHud } from './AbilitiesHud';
 import type { AbilitySystem } from '../game/abilities/AbilitySystem';
 import { MapViewport, initialMapView } from './MapViewport';
-import { icon, type HudIcon } from './HudIcons';
+import { icon, itemIcon } from './HudIcons';
 import { SoundControls } from './SoundControls';
 import type { GameMusic } from '../audio/GameMusic';
 import type { DogoSignal } from '../game/WorldView';
@@ -46,6 +46,8 @@ type HudActions = {
 type Panel = 'map' | 'craft' | 'build' | 'equip' | 'graphics' | 'sound' | 'help' | null;
 
 const COMPASS_DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'] as const;
+const materialIcons = {wood:'wood',stone:'stone',copper:'copper',spark:'spark',fireCrystal:'fire'} as const;
+const equipmentName = (id: EquipmentId) => id === 'unarmed' ? 'Mano limpia' : ITEM_LABEL[id];
 
 const QUEST: Record<Milestone, { number: string; title: string; detail: string; emoji: string }> = {
   collect: { number: '01', title: 'Primeros materiales', detail: 'Buscá madera en el bosque y piedra en la cantera.', emoji: '🪵' },
@@ -82,11 +84,13 @@ export class Hud {
   private readonly compass: HTMLElement;
   private readonly compassRotor: HTMLElement;
   private readonly compassHeading: HTMLElement;
+  private readonly miniChart: HTMLElement;
   private compassDegrees = NaN;
   private readonly unsubscribe:()=>void;
   private focusBeforePanel:HTMLElement|null=null;
   private readonly compact=matchMedia('(max-width:600px)');
   private questTouched=false;
+  private hasRendered=false;
   private readonly onCompact=()=>{if(!this.questTouched)this.setQuestCollapsed(this.compact.matches);};
 
   constructor(private readonly store: GameStore, private readonly actions: HudActions) {
@@ -94,39 +98,42 @@ export class Hud {
       <canvas id="game-canvas" aria-label="Mundo 3D de Auralia"></canvas>
       <div class="hud-root">
         <div id="dogo-signal" class="dogo-signal" hidden aria-label="Ladrido del dogo"><i aria-hidden="true">➤</i>${icon('volume')}<span></span></div>
-        <header class="topbar">
-          <div class="brand"><div class="brand-icon">${icon('lantern')}</div><div><strong>AURALIA</strong><small>EL VALLE DE LOS FAROLES</small></div></div>
-          <div class="region-label"><span class="region-ornament" aria-hidden="true">✦</span><div><small>EXPLORANDO</small><span id="zone-name">Brisalia</span></div><span class="region-ornament" aria-hidden="true">✦</span></div>
-          <nav class="main-actions" aria-label="Menú de juego">
-            ${([['equip','sword','Equipo','V'],['map','map','Mapa','M'],['craft','hammer','Taller','C'],['build','home','Construir','B'],['sound','volume','Sonido',''],['graphics','settings','Gráficos',''],['help','help','Guía','']] as const).map(([panel,glyph,label,key])=>`<button data-panel="${panel}" aria-label="${label}${key?` (${key})`:''}" title="${label}${key?` (${key})`:''}">${icon(glyph)}<span>${label}</span></button>`).join('')}
-          </nav>
-        </header>
+        <button class="hero-frame" data-panel="equip" aria-label="Equipo y estado de Santi (V)" title="Equipo y estado de Santi (V)">
+          <span class="hero-seal">${itemIcon('lantern')}<b id="santi-level" aria-label="Nivel"></b></span>
+          <span class="hero-readout"><span class="hero-name">Santi</span>
+            <span class="hero-health"><progress id="health-meter" max="100" value="100" aria-label="Vida"></progress><span id="santi-health"></span></span>
+            <progress class="hero-xp" id="xp-meter" aria-label="Experiencia para subir de nivel"></progress>
+          </span>
+        </button>
         <section class="quest-card" aria-live="polite">
-          <div class="quest-eyebrow"><span>DIARIO DE VIAJE</span><button data-action="toggle-quest" aria-label="Contraer misión" aria-expanded="true">${icon('chevron')}</button></div>
-          <div class="quest-heading"><span id="quest-icon">${icon('leaf')}</span><div><small id="quest-number">01 / 05</small><strong id="quest-title">Primeros materiales</strong><p id="quest-detail"></p></div></div>
+          <button class="quest-toggle" data-action="toggle-quest" aria-label="Contraer misión" aria-expanded="true"><span>Diario de viaje</span><small id="quest-number"></small>${icon('chevron')}</button>
+          <div class="quest-heading"><span id="quest-icon">${icon('leaf')}</span><div><strong id="quest-title">Primeros materiales</strong><p id="quest-detail"></p></div></div>
           <div id="quest-progress" class="quest-progress"></div>
-          <button class="santi-vitals" data-panel="equip" aria-label="Vida, experiencia y provisiones de Santi"><span id="santi-level"></span><span id="santi-health"></span><progress id="health-meter" max="100" value="100" aria-label="Vida de Santi"></progress></button>
         </section>
-        <div class="compass" id="compass" role="img" aria-label="Brújula" title="Orientación de la cámara">
-          <div class="compass-dial" aria-hidden="true">
-            <div class="compass-forward">▾</div>
-            <div class="compass-rotor" id="compass-rotor">
-              <span class="compass-cardinal compass-n">N</span><span class="compass-cardinal compass-e">E</span>
-              <span class="compass-cardinal compass-s">S</span><span class="compass-cardinal compass-o">O</span>
-              <svg viewBox="0 0 64 64" class="compass-needle"><path d="M32 17 38 35 32 31 26 35Z" fill="#f3cd77"/><path d="M32 47 26 29 32 33 38 29Z" fill="#b6cecc"/></svg>
-            </div>
-          </div>
-          <div class="compass-heading" id="compass-heading" aria-hidden="true">—</div>
-          <small id="biome-short" aria-hidden="true">BRISALIA</small>
-        </div>
-        <div class="climate-status" id="climate-status">🌤️ 09:00 · Primavera</div>
-        <div class="terrain-status"><strong id="region-explore">Valle de los Faroles</strong><small><span id="position-explore">X 1 · Z 10</span><span> · </span><span id="chunks-explore">sectores…</span></small></div>
-        <div class="interaction-pill" id="interaction-hint">WASD para caminar · E para interactuar · M para el mapa</div>
+        <aside class="wayfinder" aria-label="Ubicación y clima">
+          <button id="compass" class="map-bezel" data-panel="map" aria-label="Abrir mapa (M)" title="Abrir mapa (M)">
+            <span class="map-glass" aria-hidden="true"><span class="mini-chart" hidden></span><span class="map-reticle"></span></span>
+            <span class="map-north" aria-hidden="true">N</span><span id="compass-rotor" class="map-pointer" aria-hidden="true"></span>
+            <span class="map-bearing" id="compass-heading" aria-hidden="true">N · 0°</span>
+          </button>
+          <strong id="zone-name">${ZONES[store.state.zone].name}</strong>
+          <small id="climate-status"></small>
+        </aside>
+        <div class="interaction-pill" id="interaction-hint" hidden></div>
         <aside id="build-selection" class="build-selection" hidden></aside>
-        <div id="sound-dock" class="sound-dock" aria-label="Banda sonora"></div>
-        <div class="footer-hud"><div class="inventory-tray"><div class="inventory-label">${icon('bag')}<span>MOCHILA</span></div><div id="inventory" class="inventory-items"></div></div>
-          <button data-panel="equip" id="equipment-status" class="equipment-status" title="Cambiar equipo (V)">${icon('fist')}<span>Mano limpia</span><kbd>V</kbd></button>
-          <div class="key-help"><kbd>W A S D</kbd> caminar <span>·</span> clic izq. atacar <span>·</span> <kbd>Esc</kbd> liberar mouse <span>·</span> <button data-panel="help">Ver controles</button></div></div>
+        <details class="field-drawer satchel"><summary aria-label="Mochila" title="Materiales de la mochila">${icon('bag')}<span>Mochila</span>
+          <span class="resource-counts" aria-hidden="true">${MATERIALS.map(id=>`<span class="material-${id}">${icon(materialIcons[id])}<b data-count="${id}"></b></span>`).join('')}</span></summary>
+          <div class="field-sheet" id="inventory">${MATERIALS.map(id=>`<div class="material-${id}">${icon(materialIcons[id])}<span>${ITEM_LABEL[id]}</span><b data-count="${id}"></b></div>`).join('')}</div>
+        </details>
+        <div class="combat-dock" role="group" aria-label="Barra de acciones">
+          <span id="equipment-status" class="loadout-name"></span>
+          <div class="quick-equipment" role="group" aria-label="Equipo rápido">${EQUIPMENT_IDS.map((id,i)=>`<button class="action-slot" data-equip="${id}" aria-label="${equipmentName(id)} (${i+1})">${itemIcon(id)}<kbd>${i+1}</kbd></button>`).join('')}</div>
+        </div>
+        <details class="field-drawer game-menu"><summary>${icon('menu')}<span>Menú</span></summary>
+          <div class="field-sheet"><nav class="main-actions" aria-label="Menú de juego">
+            ${([['equip','sword','Equipo','V'],['map','map','Mapa','M'],['craft','hammer','Taller','C'],['build','home','Construir','B'],['sound','volume','Sonido',''],['graphics','settings','Gráficos',''],['help','help','Guía de controles','']] as const).map(([panel,glyph,label,key])=>`<button data-panel="${panel}">${icon(glyph)}<span>${label}</span>${key?`<kbd>${key}</kbd>`:''}</button>`).join('')}
+          </nav><div id="sound-dock" class="sound-dock" aria-label="Banda sonora"></div></div>
+        </details>
         <div id="toast" class="toast" role="status"></div>
         <div id="dialogue" class="dialogue" hidden>
           <div class="dialogue-icon">✦</div><div><strong id="dialogue-name"></strong><p id="dialogue-text"></p></div>
@@ -140,7 +147,7 @@ export class Hud {
       </div>
       <div id="panel-backdrop" class="panel-backdrop" hidden>
         <section id="panel-window" class="panel-window" role="dialog" aria-modal="true" aria-labelledby="panel-title">
-          <header class="panel-header"><div><span class="panel-kicker">✦ CUADERNO DEL EXPLORADOR</span><h2 id="panel-title">Mapa de Auralia</h2></div><button data-action="close-panel" class="close-btn" aria-label="Cerrar">${icon('close')}</button></header>
+          <header class="panel-header"><h2 id="panel-title">Mapa de Auralia</h2><button data-action="close-panel" class="close-btn" aria-label="Cerrar">${icon('close')}</button></header>
           <div id="panel-content" class="panel-content"></div>
         </section>
       </div>
@@ -149,6 +156,16 @@ export class Hud {
     this.compass = document.getElementById('compass')!;
     this.compassRotor = document.getElementById('compass-rotor')!;
     this.compassHeading = document.getElementById('compass-heading')!;
+    this.miniChart = this.compass.querySelector('.mini-chart')!;
+    const geography=activeGeography();
+    if(geography){
+      for(const place of geography.destinations){
+        if(place.floating)continue;
+        const pin=document.createElement('i'), p=this.projectPosition(place.x,place.z,'brisalia');
+        pin.style.left=p.left+'%';pin.style.top=p.top+'%';
+        this.miniChart.append(pin);
+      }
+    }
     this.onCompact();this.compact.addEventListener('change',this.onCompact);
     document.addEventListener('click', this.onClick);
     document.addEventListener('keydown', this.onKeyDown);
@@ -172,13 +189,13 @@ export class Hud {
     if (degrees === this.compassDegrees) return;
     this.compassDegrees = degrees;
     // Keep rotation continuous across north; only the displayed bearing wraps.
-    this.compassRotor.style.setProperty('--compass-rotation', `${-degrees}deg`);
+    this.compassRotor.style.transform = `translate(-50%, -50%) rotate(${degrees}deg)`;
     const bearing = ((Math.round(degrees) % 360) + 360) % 360;
     const direction = COMPASS_DIRECTIONS[Math.round(bearing / 45) % 8];
     const label = `${direction} · ${bearing}°`;
     if (this.compassHeading.textContent !== label) {
       this.compassHeading.textContent = label;
-      this.compass.setAttribute('aria-label', `Brújula: cámara hacia ${direction}, ${bearing} grados`);
+      this.compass.setAttribute('aria-label', `Abrir mapa (M). Cámara hacia ${direction}, ${bearing} grados`);
     }
   }
 
@@ -187,11 +204,16 @@ export class Hud {
     if(!el)return;
     const hh=String(Math.floor(frame.hour)).padStart(2,'0');
     const mm=String(Math.floor((frame.hour%1)*60)).padStart(2,'0');
-    el.textContent=`${WEATHER_ICONS[frame.weather]} ${hh}:${mm} · ${SEASON_LABELS[frame.season]}`;
+    const glyph=frame.night>.55&&(frame.weather==='clear'||frame.weather==='partlyCloudy')
+      ? (frame.weather==='clear'?'☾':'☁︎☾') : WEATHER_ICONS[frame.weather];
+    el.textContent=`${glyph} ${hh}:${mm} · ${SEASON_LABELS[frame.season]}`;
     el.title=WEATHER_LABELS[frame.weather];
   }
 
   private readonly onClick = (event: MouseEvent) => {
+    for(const drawer of document.querySelectorAll<HTMLDetailsElement>('.field-drawer[open]')){
+      if(!drawer.contains(event.target as Node))drawer.open=false;
+    }
     const element = (event.target as HTMLElement).closest<HTMLElement>('[data-panel], [data-action], [data-recipe], [data-equip], [data-build], [data-replace], [data-marker], [data-map-view], [data-landmark], [data-render-quality]');
     if (!element) {
       if (event.target === document.getElementById('panel-backdrop')) this.close();
@@ -244,6 +266,10 @@ export class Hud {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    if(e.key==='Escape'){
+      const drawer=document.querySelector<HTMLDetailsElement>('.field-drawer[open]');
+      if(drawer){drawer.open=false;drawer.querySelector('summary')?.focus();return;}
+    }
     if(this.panel&&e.key==='Tab'){
       const nodes=[...document.getElementById('panel-window')!.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,[tabindex="0"],a[href]')].filter(el=>el.offsetParent!==null);
       const first=nodes[0],last=nodes.at(-1);
@@ -265,8 +291,7 @@ export class Hud {
     if (key === 'c') this.toggle('craft');
     if (key === 'b') this.toggle('build');
     if (key === 'v') this.toggle('equip');
-    const quick=({'1':'unarmed','2':'sword','3':'pickaxe',
-      '4':'hammer','5':'lantern'} as const)[key as '1'|'2'|'3'|'4'|'5'];
+    const quick=EQUIPMENT_IDS[Number(key)-1];
     if(quick)this.notify(this.store.equip(quick).message);
   };
 
@@ -276,26 +301,37 @@ export class Hud {
     const state = this.store.state;
     const stage = this.store.milestone;
     const s=this.store.adventure, progress=levelProgress(s.xp);
-    this.text('santi-level',`Santi · Nv. ${progress.level}`);
-    this.text('santi-health',`Vida ${s.health}/${progress.maxHealth}`);
+    this.text('santi-level',String(progress.level));
+    this.text('santi-health',`${s.health} / ${progress.maxHealth}`);
     const meter=document.getElementById('health-meter') as HTMLProgressElement;
-    if(s.health<meter.value&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
-      meter.closest('button')?.animate([{backgroundColor:'#a24b39'},{backgroundColor:'transparent'}],{duration:420});
+    if(this.hasRendered&&s.health<meter.value&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      meter.animate([{filter:'brightness(1.9)'},{filter:'brightness(1)'}],{duration:360});
     }
     meter.max=progress.maxHealth;meter.value=s.health;
+    const xp=document.getElementById('xp-meter') as HTMLProgressElement;
+    xp.max=progress.next;xp.value=progress.current;
+    const frame=meter.closest('button')!;
+    frame.classList.toggle('low-health',s.health<=progress.maxHealth*.25);
+    frame.title=`Santi · Nivel ${progress.level} · Vida ${s.health}/${progress.maxHealth} · EXP ${progress.current}/${progress.next} · Equipo (V)`;
+    frame.setAttribute('aria-label',frame.title);
+    this.hasRendered=true;
     const quest = QUEST[stage];
-    this.text('zone-name', ZONES[state.zone].name);
-    this.text('quest-number', `${quest.number} / 05`);
+    this.text('quest-number', stage==='complete'?'✓':`${quest.number} / 05`);
     this.text('quest-title', quest.title);
     this.text('quest-detail', quest.detail);
     document.getElementById('quest-icon')!.innerHTML=icon(({collect:'wood',craft:'hammer',build:'home',sail:'map',light:'lantern',complete:'spark'} as const)[stage]);
     document.getElementById('quest-progress')!.innerHTML = this.getProgress(stage);
-    document.getElementById('inventory')!.innerHTML = MATERIALS.map(item => `
-      <div class="inventory-item item-${item}" title="${ITEM_LABEL[item]}"><div class="inventory-icon">${icon(({wood:'wood',stone:'stone',copper:'copper',spark:'spark',fireCrystal:'fire'} as const)[item])}</div><div><small>${ITEM_LABEL[item]}</small><strong>${state.inventory[item]}</strong></div></div>
-    `).join('');
+    document.querySelectorAll<HTMLElement>('[data-count]').forEach(el=>{
+      el.textContent=String(state.inventory[el.dataset.count as keyof typeof materialIcons]);
+    });
     const equipped=state.equippedItem??'unarmed';
-    const glyph:HudIcon=equipped==='unarmed'?'fist':equipped==='pickaxe'?'hammer':equipped;
-    document.getElementById('equipment-status')!.innerHTML=`${icon(glyph)}<span>${equipped==='unarmed'?'Mano limpia':ITEM_LABEL[equipped]}${equipped==='sword'?` · N${this.store.swordLevel}`:''}</span><kbd>V</kbd>`;
+    this.text('equipment-status',equipmentName(equipped)+(equipped==='sword'?` · Nv. ${this.store.swordLevel}`:''));
+    document.querySelectorAll<HTMLButtonElement>('.quick-equipment button').forEach((button,i)=>{
+      const id=EQUIPMENT_IDS[i];
+      button.disabled=id!=='unarmed'&&state.inventory[id]<1;
+      button.setAttribute('aria-pressed',String(id===equipped));
+      button.title=`${equipmentName(id)} (${i+1})${button.disabled?' · Sin obtener':''}`;
+    });
     if (this.panel === 'craft' || this.panel === 'build' ||
       this.panel === 'map' || this.panel === 'equip') this.renderPanel();
   }
@@ -318,9 +354,12 @@ export class Hud {
 
   open(which: Exclude<Panel, null>): void {
     if(!this.actions.canOpenPanel())return;
+    const menu=document.querySelector<HTMLDetailsElement>('.game-menu')!;
+    const fromMenu=menu.contains(document.activeElement);
+    document.querySelectorAll<HTMLDetailsElement>('.field-drawer[open]').forEach(drawer=>drawer.open=false);
     this.abilities?.close();
     this.closeDialogue();
-    if(!this.panel)this.focusBeforePanel=document.activeElement as HTMLElement|null;
+    if(!this.panel)this.focusBeforePanel=fromMenu?menu.querySelector('summary'):document.activeElement as HTMLElement|null;
     this.panel = which;
     document.getElementById('panel-backdrop')!.hidden = false;
     this.renderPanel();
@@ -466,18 +505,19 @@ export class Hud {
 
   private projectPosition(x=this.local.x,z=this.local.z,zone=this.store.state.zone):{left:number;top:number}{
     const island=zone==='luciernagas',geography=activeGeography();
-    if(geography)return {left:(x+(island?geography.firefly.x:0)+7000)/140,top:(z+(island?geography.firefly.z:0)+7000)/140};
+    if(geography){
+      const [x0,z0,x1,z1]=geography.source.bounds;
+      return {left:100*(x+(island?geography.firefly.x:0)-x0)/(x1-x0),top:100*(z+(island?geography.firefly.z:0)-z0)/(z1-z0)};
+    }
     return mapPercent(island?x-210:x,island?z+420:z);
   }
 
-  onExplore(x:number,z:number,region:string,chunks:number):void {
+  onExplore(x:number,z:number,region:string,chunks:number,onSurface=true):void {
     this.local={x,z,region,chunks};
     this.text('zone-name',region);
-    this.text('region-explore',region);
-    this.text('position-explore',`X ${Math.round(x)} · Z ${Math.round(z)}`);
-    this.text('chunks-explore',`${chunks} sectores`);
-    this.text('biome-short',this.store.state.zone==='luciernagas'?'ISLA':'AURALIA');
     const p=this.projectPosition();
+    this.miniChart.hidden=!onSurface||!activeGeography();
+    if(!this.miniChart.hidden)this.miniChart.style.transform=`translate(${-p.left}%, ${-p.top}%)`;
     const marker=document.getElementById('map-player');
     if(marker){marker.style.left=`${p.left}%`;marker.style.top=`${p.top}%`;}
     const horseMarker=document.getElementById('map-horse');
@@ -514,17 +554,15 @@ export class Hud {
 <p class="panel-lead">Elegí qué lleva Santi. La espada del bosque evoluciona del nivel 1 al 4 al cumplir sus objetivos de exploración. Seleccionarla habilita sus ataques. También podés cambiar con las teclas 1–5. La barrida permanece en F.</p>
       <h3 class="equipment-group-title">Poderes de los reinos</h3>
       <article class="equipment-card${this.store.hasFirePower?' selected':''}">
-        <div class="equipment-icon">🔥</div><div><h4>Afinidad de fuego · ${this.store.hasFirePower?'Desbloqueada':'Sellada'}</h4>
+        <div class="equipment-icon">${itemIcon('fire')}</div><div><h4>Afinidad de fuego · ${this.store.hasFirePower?'Desbloqueada':'Sellada'}</h4>
         <p>${this.store.hasFirePower?'El Cristal Ígneo te ha reconocido. Su poder permanece unido a vos.':
           'Alcanzá el cristal único en la cámara final del Reino Ígneo y despertá su poder.'}</p></div></article>
       ${groups.map(group=>`<h3 class="equipment-group-title">${group.title}</h3>
         <div class="equipment-grid">${group.items.map(item=>{
           const owned=item.id==='unarmed'||inventory[item.id]>0;
           const selected=equipped===item.id;
-          const icon=item.id==='unarmed'?'✊':ITEM_ICON[item.id];
-          const label=item.id==='unarmed'?'Mano limpia':ITEM_LABEL[item.id];
           return `<article class="equipment-card${selected?' selected':''}">
-            <div class="equipment-icon">${icon}</div><div><h4>${label} <small>${item.key}</small></h4>
+            <div class="equipment-icon">${itemIcon(item.id)}</div><div><h4>${equipmentName(item.id)} <small>${item.key}</small></h4>
             <p>${item.description}</p></div>
             <button data-equip="${item.id}" aria-pressed="${selected}" ${!owned||selected?'disabled':''}>
               ${selected?'Seleccionado':owned?'Elegir':'No disponible'}</button></article>`;
@@ -533,10 +571,10 @@ export class Hud {
 
   private craftMarkup(): string {
     const inv = this.store.state.inventory;
-    return `<p class="panel-lead">Recogé materiales en el mundo y transformalos en herramientas y objetos mágicos. Las recetas viven como datos, para agregar cientos sin tocar el render.</p>
+    return `<p class="panel-lead">Recogé materiales en el mundo y transformalos en herramientas y objetos mágicos.</p>
       <div class="catalog-grid">${RECIPES.map(r => {
         const enough = hasCost(inv, r.requires), owned = inv[r.output] > 0;
-        return `<article class="catalog-card"><div class="catalog-icon">${ITEM_ICON[r.output]}</div><h3>${r.title}</h3><p>${r.description}</p><div class="catalog-cost">${costAsText(r.requires)}</div><button data-recipe="${r.id}" ${!enough || owned ? 'disabled' : ''}>${owned ? '✓ Fabricado' : enough ? 'Fabricar' : 'Faltan materiales'}</button></article>`;
+        return `<article class="catalog-card"><div class="catalog-icon">${itemIcon(r.id)}</div><h3>${r.title}</h3><p>${r.description}</p><div class="catalog-cost">${costAsText(r.requires)}</div><button data-recipe="${r.id}" ${!enough || owned ? 'disabled' : ''}>${owned ? '✓ Fabricado' : enough ? 'Fabricar' : 'Faltan materiales'}</button></article>`;
       }).join('')}</div>`;
   }
 
@@ -584,9 +622,13 @@ export class Hud {
   }
 
   hint(message: string): void {
-    const passive=message.startsWith('WASD mover');
     const el=document.getElementById('interaction-hint')!;
-    el.hidden=passive;el.textContent=message;
+    el.hidden=!message||message.startsWith('WASD mover');
+    const action=/^E\s*·\s*/.exec(message);
+    if(action){
+      const key=document.createElement('kbd');key.textContent='E';
+      el.replaceChildren(key,document.createTextNode(message.slice(action[0].length)));
+    }else el.textContent=message;
   }
   notify(message: string): void {
     const toast = document.getElementById('toast')!;

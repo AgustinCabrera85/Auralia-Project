@@ -1,5 +1,6 @@
 import { Color3, DirectionalLight, Effect, HemisphericLight, Scene, ShaderMaterial, Texture, Vector3 } from '@babylonjs/core';
 import { bindCharacterShadow, CHARACTER_SHADOW_GLSL, CHARACTER_SHADOW_UNIFORMS } from './CharacterShadowSampling';
+import { bindGroundLight, GROUND_LIGHT_FRAGMENT, GROUND_LIGHT_UNIFORMS, GROUND_LIGHT_VERTEX } from './OutdoorGroundLight';
 
 const SHADER='auraliaVillageRoad';
 Effect.ShadersStore[`${SHADER}VertexShader`]=`
@@ -14,8 +15,10 @@ varying vec3 vPosition;
 varying vec3 vNormal;
 varying vec2 vUV;
 varying vec4 vColor;
+${GROUND_LIGHT_VERTEX}
 void main(){
  vPosition=(world*vec4(position,1.0)).xyz;vNormal=normalize(mat3(world)*normal);vUV=uv;vColor=color;
+ vLanternLight=lanternLightAt(vPosition,vNormal);
  gl_Position=worldViewProjection*vec4(position,1.0);
 }`;
 Effect.ShadersStore[`${SHADER}FragmentShader`]=`
@@ -36,6 +39,7 @@ uniform float regionalRoad;
 uniform vec3 sunDirection;
 uniform vec3 sunColor;
 uniform vec3 ambientColor;
+${GROUND_LIGHT_FRAGMENT}
 uniform vec3 cameraPosition;
 uniform vec3 fogColor;
 uniform float fogDensity;
@@ -80,13 +84,15 @@ void main(){
  vec3 baseNormal=normalize(vNormal);
  vec3 T=normalize(vec3(1.0,0.0,0.0)-baseNormal*baseNormal.x),B=cross(baseNormal,T);
  vec3 N=normalize(T*tangentNormal.x+B*tangentNormal.y+baseNormal*tangentNormal.z);
- float visibility=characterSunVisibility(vPosition);
  float ao=mix(1.0,surface.r,inlay)*characterAmbientVisibility(vPosition,baseNormal);
- float diffuse=max(dot(N,sunDirection),0.0);
- vec3 halfVector=normalize(sunDirection+normalize(cameraPosition-vPosition));
- float roughness=surface.g;
- float glint=pow(max(dot(N,halfVector),0.0),mix(48.0,4.0,roughness))*(1.0-roughness)*.08*inlay*diffuse;
- vec3 lit=albedo*(ambientColor*ao+sunColor*diffuse*visibility)+sunColor*glint*visibility;
+ vec3 lit=nightGround(albedo,N,ambientColor*ao);
+ if(sunColor.r>0.0){
+   float diffuse=max(dot(N,sunDirection),0.0);
+   vec3 halfVector=normalize(sunDirection+normalize(cameraPosition-vPosition));
+   float roughness=surface.g;
+   float glint=pow(max(dot(N,halfVector),0.0),mix(48.0,4.0,roughness))*(1.0-roughness)*.08*inlay*diffuse;
+   lit+=sunColor*(albedo*diffuse+glint)*characterSunVisibility(vPosition);
+ }
  float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
  gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),vColor.a);
 }`;
@@ -95,7 +101,7 @@ void main(){
 export function createVillageRoadMaterial(scene:Scene,worldScale=1,regional=false):ShaderMaterial{
  const material=new ShaderMaterial(regional?'regional:cobblestone':'brisalia:earth-road',scene,{vertex:SHADER,fragment:SHADER},{
   attributes:['position','normal','uv','color'],needAlphaBlending:true,
-  uniforms:['world','worldViewProjection','cobbleRepeat','regionalRoad','sunDirection','sunColor','ambientColor','cameraPosition','fogColor','fogDensity',...CHARACTER_SHADOW_UNIFORMS],
+  uniforms:['world','worldViewProjection','cobbleRepeat','regionalRoad','sunDirection','sunColor','ambientColor','cameraPosition','fogColor','fogDensity',...CHARACTER_SHADOW_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
   samplers:['soil','gravel','relief','cobbleColor','cobbleNormal','cobbleSurface','cobbleHeight','characterShadowMap']});
  const base='/assets/terrain/biomes/textures/';
  const cobbles='/assets/terrain/brisalia/Brisalia_Adoquines_';
@@ -117,6 +123,7 @@ export function createVillageRoadMaterial(scene:Scene,worldScale=1,regional=fals
  const direction=new Vector3(.5,1,-.4),color=new Color3(.88,.82,.72),ambient=new Color3(.46,.51,.54);
  const observer=scene.onBeforeRenderObservable.add(()=>{
   bindCharacterShadow(material,scene);
+  bindGroundLight(material,scene);
   if(sun){direction.copyFrom(sun.direction).scaleInPlace(-1).normalize();color.copyFrom(sun.diffuse).scaleInPlace(sun.intensity*.65);}
   if(hemi)ambient.copyFrom(hemi.diffuse).scaleInPlace(.24+hemi.intensity*.35);
   material.setVector3('sunDirection',direction);material.setColor3('sunColor',color);material.setColor3('ambientColor',ambient);
