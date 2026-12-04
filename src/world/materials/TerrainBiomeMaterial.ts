@@ -13,6 +13,9 @@ import { MOUNTAIN_APPEARANCE_GLSL } from './MountainAppearance';
 import { TerrainRoadPaint, ROAD_GLSL, ROAD_UNIFORMS, ROAD_SAMPLERS } from './TerrainRoadPaint';
 import { bindGroundLight, GROUND_LIGHT_FRAGMENT, GROUND_LIGHT_UNIFORMS, GROUND_LIGHT_VERTEX } from './OutdoorGroundLight';
 import { bindRiverBasins, RIVER_DISTANCE_GLSL, RIVER_TERRAIN_VERTEX, RIVER_TERRAIN_FRAGMENT } from '../water/DistantRiver';
+import {activeGeography} from '../geography/ActiveGeography';
+import {bindVillageCanopyFloor} from './VillageCanopyFloor';
+import {getAuraliaTreeColors} from '../AuraliaFoliageWind';
 
 const SHADER='auraliaBiomeTerrain';
 const regionsGLSL=Object.entries(LANDSCAPE_REGIONS).map(([name,r])=>
@@ -30,12 +33,22 @@ varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vWeights;
 varying vec3 vExtras;
+#ifdef VILLAGE_CANOPY
+uniform sampler2D villageCanopies;
+uniform vec4 villageCanopyBounds;
+varying float vVillageCover;
+#endif
 ${RIVER_DISTANCE_GLSL}
 ${RIVER_TERRAIN_VERTEX}
 ${GROUND_LIGHT_VERTEX}
 void main(){
   vec3 p=riverTerrainPosition(position,world);
   vWorldPos=(world*vec4(p,1.0)).xyz;
+  #ifdef VILLAGE_CANOPY
+  vec2 coverUV=(vWorldPos.xz-villageCanopyBounds.xy)/villageCanopyBounds.zw;
+  vVillageCover=0.;
+  if(all(greaterThan(coverUV,vec2(0.)))&&all(lessThan(coverUV,vec2(1.))))vVillageCover=texture2D(villageCanopies,coverUV).r;
+  #endif
   vNormal=normalize(mat3(world)*normal);
   vLanternLight=lanternLightAt(vWorldPos,vNormal);
   vWeights=color;vExtras=uv;
@@ -45,6 +58,10 @@ void main(){
 Effect.ShadersStore[`${SHADER}FragmentShader`]=`
 precision highp float;
 precision highp sampler2DArray;
+#ifdef VILLAGE_CANOPY
+uniform float villageAutumn;
+varying float vVillageCover;
+#endif
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec4 vWeights;
@@ -102,8 +119,10 @@ Surface layer(float index,vec2 plane,vec2 du,vec2 dv){
   vec3 broadColor=textureGrad(biomeAlbedos,vec3(uv2,index),
     rotateUV(du*.37,1.13),rotateUV(dv*.37,1.13)).rgb;
   float patchMix=noise(plane*.018+index*7.0);
-  color=mix(color,broadColor,.22+patchMix*.24);
-  if(index==${materialLayer('pradera_templada')}.0)color*=vec3(.82,.92,.88);
+  if(index==${materialLayer('pradera_templada')}.0){
+    color=mix(color,broadColor,.065+.13*patchMix);
+    color=meadowPigment(color,patchMix);
+  }else color=mix(color,broadColor,.22+patchMix*.24);
   vec3 n=vec3(0,0,1);
   if(bumpFade>.001)n=textureGrad(biomeNormals,vec3(uv,index),du,dv).rgb*2.0-1.0;
   n.xy*=params.y*bumpFade;n=normalize(n);
@@ -167,6 +186,27 @@ void main(){
   float toRock=(weights.x+weights.y+weights.w+extra.x)*cliff;
   weights.xyw*=1.0-cliff;extra.x*=1.0-cliff;weights.z+=toRock;
   Surface ground=floorLayer(${materialLayer('pradera_templada')}.0);
+  if(weights.x>.12&&distanceToCamera<105.){
+    // Bare mineral pockets interrupt the sward on worn and exposed ground.
+    // Both the pigment and relief follow the photographed gravel in the array.
+    float exposure=.54*noise(p*.16)+.31*noise(p*.048+11.)+.15*noise(p*.59);
+    exposure+=(1.-geometricNormal.y)*.55;
+    float pocket=smoothstep(.48,.72,exposure)*weights.x*(1.-smoothstep(65.,105.,distanceToCamera));
+    if(pocket>.02){
+      Surface gravel=floorLayer(${materialLayer('sierra_grava_pasto')}.0);
+      float grains=smoothstep(.17,.53,dot(gravel.color,vec3(.28,.55,.17)));
+      ground=mixSurface(ground,gravel,pocket*(.28+.62*grains));
+    }
+  }
+  float canopyShade=1.;
+  #ifdef VILLAGE_CANOPY
+  canopyShade-=vVillageCover*.46;
+  float litter=villageAutumn*vVillageCover*weights.x;
+  if(litter>.015){
+    vec3 leaves=texture(biomeAlbedos,vec3(rotateUV(p*.23,.7),${materialLayer('bosque_templado_suelo')}.0)).rgb;
+    ground.color=mix(ground.color,leaves,litter*(.33+.54*smoothstep(.18,.54,leaves.r)));
+  }
+  #endif
   paint(ground,${materialLayer('valle_cultivo_tierra_fertil')}.0,weights.y/max(weights.x+weights.y,.00001));
   paint(ground,${materialLayer('bosque_templado_suelo')}.0,forest*.92);
   paint(ground,${materialLayer('pantano_humedo')}.0,wetland*.85);
@@ -205,7 +245,7 @@ void main(){
   vec3 emission=vec3(0.0);
   if(extra.y>.001){Surface lava=floorLayer(${materialLayer('lava')}.0);
     albedo+=lava.color*extra.y;normal+=lava.normal*extra.y;roughness+=lava.roughness*extra.y;
-    emission=lava.color*extra.y*(.25+1.1*clamp((lava.color.r-lava.color.g)*2.2,0.0,1.0));}
+    emission=toLinearSpace(lava.color)*extra.y*(.25+1.1*clamp((lava.color.r-lava.color.g)*2.2,0.0,1.0));}
   float snowLine=vWorldPos.y+(noise(p*.013)-.5)*32.0;
   float snowCover=smoothstep(195.0,310.0,snowLine)*max(alpine,sierra*.45)*
     smoothstep(.48,.86,geometricNormal.y)*(1.0-volcanic)*(1.0-extra.y);
@@ -221,8 +261,8 @@ void main(){
     roughness=mix(roughness,.92,road.a);
   }
   vec3 N=normalize(normal);
-  float ambient=clamp(.65+.25*N.y,.36,1.0)*characterAmbientVisibility(vWorldPos,geometricNormal);
-  vec3 lit=nightGround(albedo,N,vec3(.46,.51,.54)*ambient);
+  prepareGround(albedo,roughness,smoothstep(.1,.78,geometricNormal.y)*(1.-extra.y),mix(.32,.18,weights.z+road.a*(1.-weights.z)));
+  vec3 lit=nightGround(albedo,N,canopyShade*characterAmbientVisibility(vWorldPos,geometricNormal));
   if(sunColor.r>0.0){
     float sunVisibility=characterSunVisibility(vWorldPos);
     vec3 H=normalize(normalize(cameraPosition-vWorldPos)+sunDirection);
@@ -247,8 +287,7 @@ void main(){
   }
   lit=crisolBankLight(lit,summitBank,vWorldPos);
   lit=distantRiverColor(lit,vWorldPos,geometricNormal,cameraPosition,fogColor,waterTime);
-  float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
-  gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),1.0);
+  gl_FragColor=vec4(groundOutput(lit,fogColor,distanceToCamera,fogDensity),1.0);
 }`;
 
 export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,useLegacyGeography=true,distantRivers=false):
@@ -259,11 +298,13 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,u
   if(!(engine instanceof Engine)||engine.webGLVersion<2||typeof createImageBitmap==='undefined'||legacy)
     return createLegacyMaterial(scene,config,distantRivers);
   const textures=createBiomeTextureArrays(scene);
+  const town=useLegacyGeography?undefined:activeGeography()?.town;
   const material=new ShaderMaterial('auralia-biome-terrain',scene,{vertex:SHADER,fragment:SHADER},{
     attributes:['position','normal','color','uv',...(distantRivers?['riverDepth']:[])],
-    defines:distantRivers?['#define DISTANT_RIVERS']:[],
-    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography','riverBasins',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
-    samplers:['biomeAlbedos','biomeNormals','bedCaustics','characterShadowMap',...ROAD_SAMPLERS]});
+    defines:[...(town?['#define VILLAGE_CANOPY']:[]),...(distantRivers?['#define DISTANT_RIVERS']:[]),...(engine.useExactSrgbConversions?['#define USE_EXACT_SRGB_CONVERSIONS 1']:[])],
+    uniforms:['world','worldViewProjection','surfaceParams','surfaceMeans','cameraPosition','sunDirection','sunColor','fogColor','fogDensity','macroStrength','waterTime','legacyGeography','riverBasins','villageAutumn','villageCanopyBounds',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
+    samplers:['biomeAlbedos','biomeNormals','bedCaustics','characterShadowMap',...ROAD_SAMPLERS,...(town?['villageCanopies']:[])]});
+  if(town)bindVillageCanopyFloor(scene,material,town);
   const roads=new TerrainRoadPaint(scene,material);
   if(distantRivers)bindRiverBasins(material);
   material.backFaceCulling=false;
@@ -276,7 +317,7 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,u
   material.setFloat('macroStrength',config.macroStrength);
   material.setFloat('legacyGeography',useLegacyGeography?1:0);
   material.metadata={biomeMaterials:{status:'loading',layers:BIOME_MATERIALS.length,
-    samplers:7,gpuBytes:BIOME_TEXTURE_GPU_BYTES,sharedWaterMask:true,sourceSize:1024,runtimeSize:512}};
+    samplers:town?8:7,gpuBytes:BIOME_TEXTURE_GPU_BYTES,canopyMaskBytes:town?384*224:0,sharedWaterMask:true,sourceSize:1024,runtimeSize:512}};
   void textures.ready.then(()=>{
     material.setArray3('surfaceMeans',Array.from(textures.meanColors));
     material.metadata.biomeMaterials.status='ready';
@@ -288,6 +329,7 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,u
   const light=scene.lights.find(l=>l instanceof DirectionalLight) as DirectionalLight|undefined;
   const direction=new Vector3(.5,1,-.4),color=new Color3(.88,.82,.72);
   const observer=scene.onBeforeRenderObservable.add(()=>{
+    if(town)material.setFloat('villageAutumn',getAuraliaTreeColors(scene).autumnAmount);
     bindCharacterShadow(material,scene);
     bindGroundLight(material,scene);
     if(light){direction.copyFrom(light.direction).scaleInPlace(-1).normalize();color.copyFrom(light.diffuse).scaleInPlace(light.intensity*.65);}

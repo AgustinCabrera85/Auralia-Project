@@ -2,6 +2,13 @@ export type PalaceSurface='limestone'|'cutstone'|'masonry'|'flagstone'|'whiteMar
 const clamp=(v:number)=>Math.max(0,Math.min(1,v));
 const hash=(x:number,y:number)=>{let v=Math.imul(x+811,374761393)^Math.imul(y+193,668265263);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967295;};
 const smooth=(v:number)=>{const t=clamp(v);return t*t*(3-2*t);};
+const courseHeights=[0,.14,.32,.48,.67,.81,1];
+const stoneCourses=courseHeights.slice(0,-1).map((_,row)=>{
+  const widths=Array.from({length:5},(_,col)=>.65+hash(col,row)*.8);
+  const total=widths.reduce((sum,w)=>sum+w,0),edges=[0];
+  for(const width of widths)edges.push(edges[edges.length-1]+width/total);
+  return {edges,offset:hash(row,91)};
+});
 /** Wrapped mineral variation: colour, pores and relief share the same coordinates. */
 const mineral=(u:number,v:number,period:number)=>{
   const x=u*period,y=v*period,ix=Math.floor(x),iy=Math.floor(y),a=smooth(x-ix),b=smooth(y-iy);
@@ -18,11 +25,11 @@ export function palaceSurfaceMaps(kind:PalaceSurface,size=512,detail?:Uint8Clamp
     if(kind==='flagstone'||kind==='masonry'){
       // A six-metre paving repeat / four-metre wall repeat. Unequal courses,
       // unequal stone lengths and chipped boundaries avoid a ceramic grid.
-      const rows=[0,.14,.32,.48,.67,.81,1],wave=(mineral(u,v,16)-.5)*.004;
+      const rows=courseHeights,wave=(mineral(u,v,16)-.5)*.004;
       const vv=frac(v+wave),row=Math.min(5,rows.findIndex((n,j)=>j>0&&vv<n)-1),lo=rows[row],hi=rows[row+1];
-      const offset=hash(row,91),uu=frac(u+offset),lengths=Array.from({length:5},(_,j)=>.65+hash(j,row)*.8),total=lengths.reduce((s,n)=>s+n,0);
-      let left=0,col=0;while(col<4&&uu>left+lengths[col]/total){left+=lengths[col]/total;col++;}
-      const right=left+lengths[col]/total;
+      const {offset,edges}=stoneCourses[row],uu=frac(u+offset);
+      let col=0;while(col<4&&uu>edges[col+1])col++;
+      const left=edges[col],right=edges[col+1];
       let edge=Math.min(uu-left,right-uu,vv-lo,hi-vv);
       // Some broad flags are divided across the course, breaking long seams.
       if(hash(col,row)>.62)edge=Math.min(edge,Math.abs(vv-(lo+hi)/2));

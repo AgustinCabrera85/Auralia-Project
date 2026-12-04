@@ -13,6 +13,8 @@ import { lagoonRadius } from '../lagoonData';
 import { getWorldDocument, type PlacedAsset } from './WorldEditState';
 import { treePerchGeometry, type BirdTree } from '../wildlife/BirdHabitat';
 import { updateInstanceBuffer } from '../DynamicInstanceBuffers';
+import type {ShadowTree} from '../SceneryShadows';
+import {refreshVillageCanopyFloor} from '../materials/VillageCanopyFloor';
 
 const placementVariation=(id:string):number=>{
   let hash=2166136261;
@@ -44,6 +46,7 @@ export class AuthoredAssets {
   private disposed=false;
   private readonly failures=new Set<string>();
   private readonly foliageWind:AuraliaFoliageWind;
+  private shadowTrees:ShadowTree[]=[];
   private readonly birdPerches=new WeakMap<Mesh,ReturnType<typeof treePerchGeometry>>();
   constructor(private readonly scene:Scene,private readonly parent:TransformNode){
     this.foliageWind=new AuraliaFoliageWind(scene);
@@ -217,7 +220,9 @@ export class AuthoredAssets {
     const moved=Math.hypot(x-this.lastFocus.x,z-this.lastFocus.z);
     if(!this.dirty&&moved<(this.wetlandFocus?8:Math.hypot(x-FOLIAGE_FOREST.x,z-FOLIAGE_FOREST.z)<400?10:36))return;
     this.dirty=false;this.lastFocus={x,z};
+    this.shadowTrees=[];
     const placements=getWorldDocument().assets;
+    if(this.placementsEdited)refreshVillageCanopyFloor(this.scene,placements);
     this.wetlandFocus=placements.some(p=>p.id.startsWith('lagoon-shore-v1-')&&Math.hypot(p.x-x,p.z-z)<200);
     void this.sync(x,z);
     const byAsset=new Map<string,PlacedAsset[]>();
@@ -234,6 +239,13 @@ export class AuthoredAssets {
         Math.hypot(p.x-x,p.z-z)<renderDistanceFor(p,catalog)+
           (distantGround?(placementVariation(p.id)-.5)*40:0));
       const lodParts=this.lodSources.get(id);
+      if(/Tree|^arbolito/.test(id)){
+        const shadowParts=(lodParts??parts).filter(m=>m.getTotalIndices()<=24000)
+          .sort((a,b)=>b.getBoundingInfo().boundingSphere.radius-a.getBoundingInfo().boundingSphere.radius).slice(0,3);
+        for(const p of nearby)if(Math.hypot(p.x-x,p.z-z)<80){
+          this.shadowTrees.push({id:p.id,distance:0,parts:shadowParts,matrix:this.placementMatrix(id,p,catalog)});
+        }
+      }
       const lodDistance=lodParts?catalog?.lodDistance:undefined;
       const nearLimit=(p:PlacedAsset):number=>(lodDistance??Infinity)+
         (distantGround?(placementVariation(p.id)-.5)*32:p.id.startsWith('lagoon-shore-v1-')?(placementVariation(p.id)-.5)*12:0);
@@ -256,6 +268,10 @@ export class AuthoredAssets {
       if(lodParts)fill(lodParts,far);
     }
     this.placementsEdited=false;
+  }
+  nearbyShadowTrees(x:number,z:number):ShadowTree[]{
+    return this.shadowTrees.map(t=>({...t,distance:Math.hypot(t.matrix[12]-x,t.matrix[14]-z)}))
+      .filter(t=>t.distance<60);
   }
   idFromPick(mesh:Mesh,thinInstanceIndex:number):string|null{
     if(thinInstanceIndex<0)return null;

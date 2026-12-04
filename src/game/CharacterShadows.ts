@@ -94,7 +94,9 @@ export class CharacterShadows {
     }
   }
 
-  update(player:Vector3,dog:Vector3|undefined,sunlit=true,ground?:HeightProbe):void{
+  update(player:Vector3,dog:Vector3|undefined,sunlit=true,ground?:HeightProbe,village=false):void{
+    const width=village?104:40;
+    if(this.sun.shadowFrustumSize!==width)this.sun.shadowFrustumSize=width;
     this.sun.shadowEnabled=sunlit&&this.sun.direction.y<-.08&&this.sun.intensity>.08;
     if(!this.sun.shadowEnabled){
       for(const actor of this.actors)this.setSheltered(actor,false);

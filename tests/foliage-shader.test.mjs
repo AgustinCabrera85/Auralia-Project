@@ -42,11 +42,14 @@ assert.ok(strengths.every((value, index) => index === 0 ||
 sharedWind.setStrength(1.2);
 const proceduralGrass = new GrassWindPlugin(new PBRMaterial('grass-probe', scene), sharedWind);
 let proceduralStrength;
+let proceduralDirection;
 proceduralGrass.hardBindForSubMesh(null, scene, engine, { effect: {
   setFloat(name, value) { if (name === 'grassWindStrength') proceduralStrength = value; },
+  setFloat2(name,x,z){if(name==='grassWindDir')proceduralDirection=[x,z];},
 } });
 assert.ok(Math.abs(proceduralStrength - sharedWind.effectiveStrength / 0.65) < 0.001,
   'procedural grass receives the same scene wind intensity');
+assert.deepEqual(proceduralDirection,sharedWind.direction);
 const bark = wood.material.pluginManager.getPlugin('AuraliaLivingFoliageV5');
 assert.ok(bark.getCustomCode('fragment').CUSTOM_FRAGMENT_BEFORE_LIGHTS.includes('surfaceAlbedo'),
   'V5 bark tint is injected before PBR lighting');
@@ -67,7 +70,7 @@ for(let i=0;i<40;i++)colors.update('autumn',.1);
 assert.equal(colors.autumnAmount,1);
 function canopySeason(plugin){
   let season;
-  const effect={setFloat3(key,...values){if(key==='aurTreeSeason')season=values;}};
+  const effect={setFloat(){},setFloat3(key,...values){if(key==='aurTreeSeason')season=values;}};
   plugin.hardBindForSubMesh(null,scene,engine,{effect});
   return season;
 }

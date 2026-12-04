@@ -6,6 +6,7 @@ const {generateGrassPatch,generateGrassPatchSteps,grassPatchDensity,GRASS_PATCH,
 const {TRAVERSAL}=require('../.test-build/game/traversalRules.js');
 const {grassHabitatSampler}=require('../.test-build/world/grass/GrassHabitat.js');
 const {GrassPatchCache}=require('../.test-build/world/grass/GrassPatchCache.js');
+const {makeGrassClump}=require('../.test-build/world/grass/GrassClumpGeometry.js');
 const {VegetationCorridors}=require('../.test-build/world/geography/VegetationCorridors.js');
 const {GrassSectorSystem}=require('../.test-build/world/grass/GrassSectorSystem.js');
 const {setActiveGeography}=require('../.test-build/world/geography/ActiveGeography.js');
@@ -39,7 +40,11 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
  assert.ok(!generateGrassPatch(0,0,river).some(p=>p.x===a[0].x&&p.z===a[0].z));
  const sparseSteps=generateGrassPatchSteps(0,0,world,false);let sparse=sparseSteps.next();while(!sparse.done)sparse=sparseSteps.next();
  assert.deepEqual(sparse.value,a.filter(p=>p.distant),'coarse background uses the same roots as the detailed grass');
- for(const p of a){assert.ok(Math.abs(p.matrix[13]-(12+p.x*.02+p.z*.01)+.018)<.00001);assert.ok(p.matrix[5]/TRAVERSAL.playerHeight>=.5&&p.matrix[5]/TRAVERSAL.playerHeight<=.75);}
+ function checkHeight(p){
+  const [lo,hi]=GRASS_HEIGHT[p.variant],h=p.matrix[5]/TRAVERSAL.playerHeight;
+  assert.ok(h>=lo-.000001&&h<=hi+.000001,p.variant+' height');
+ }
+ for(const p of a){assert.ok(Math.abs(p.matrix[13]-(12+p.x*.02+p.z*.01)+.018)<.00001);checkHeight(p);}
  const densities=[];for(let x=-500;x<500;x+=30)densities.push(grassPatchDensity(x,40));
  assert.ok(Math.max(...densities)-Math.min(...densities)>.55,'dense runs and clearings');
  for(const weights of [[0,0,0,1,0,0],[0,0,1,0,0,0],[.5,0,.1,.4,0,0]]){
@@ -49,6 +54,23 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
  assert.equal(generateGrassPatch(0,0,{...world,masks:()=>({road:1,existingRoadClearance:0})}).length,0);
  assert.equal(generateGrassPatch(0,0,{...world,source:{...world.source,heightAt:x=>12+x*2}}).length,0);
  setActiveGeography(world);const engine=new NullEngine(),scene=new Scene(engine),root=new TransformNode('grass',scene);let exclusions=[];
+ // The GLB importer can flip triangle winding while baking node transforms.
+ // Both windings must identify the same strip and preserve the authored UVs.
+ for(const reversed of [false,true]){
+  const strip=new Mesh('strip',scene),data=new VertexData();
+  data.positions=[-.1,0,0,.1,0,0,-.06,.6,.1,-.06,.6,.1,.06,.6,.1,.06,.6,.1,0,1,.2];
+  const faces=[[0,1,3],[1,5,3],[2,4,6]];
+  data.indices=faces.flatMap(face=>reversed?face.reverse():face);
+  data.uvs=[0,0,1,0,0,.6,0,.6,1,.6,1,.6,.5,1];
+  data.applyToMesh(strip);strip.material=new PBRMaterial('strip',scene);
+  makeGrassClump(strip);
+  const coords=Array.from(strip.getVerticesData('grassBlade'));
+  assert.equal(coords.length,5*7*2);
+  assert.ok(Math.abs(Math.abs(coords[0])-.5)<.001 && coords[1]===0 && coords[13]===1);
+  assert.deepEqual(Float32Array.from(strip.getVerticesData('uv').slice(0,14)),Float32Array.from(data.uvs));
+  assert.equal(strip.getTotalIndices(),5*9);
+  strip.dispose(false,true);
+ }
  const system=new GrassSectorSystem(scene,root,()=>exclusions,loader);await system.whenReady;
  for(const mesh of scene.meshes.filter(m=>m.metadata?.grassSource)){
   const y=Array.from(mesh.getVerticesData('position')).filter((_,i)=>i%3===1);
@@ -108,7 +130,7 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
  }
  assert.ok(total>100,'lagoon grass still has viable green slopes');
  // Test the actual settlement, including the old broad town road mask. Every
- // doorway, courtyard and street must remain clear while verges keep tall grass.
+ // doorway, courtyard and street must remain clear as the verge thins out.
  await real.prepareAround(real.town.x,real.town.z);
  const townGrass=[];
  for(let pz=Math.floor((real.town.z-125*BRISALIA_SCALE)/24);pz<=Math.floor(real.town.z/24);pz++)
@@ -121,11 +143,12 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
     const mx=x/BRISALIA_SCALE,mz=z/BRISALIA_SCALE;
     assert.ok(!BRISALIA_BENCHES.some(b=>Math.abs(mx-b.x)<3.2&&Math.abs(mz-b.z)<1.6),'clear benches and pots');
     assert.ok(Math.abs(mx-BRISALIA_CARPENTRY.x)>=3.1||Math.abs(mz-BRISALIA_CARPENTRY.z)>=2.3,'clear workshop');
-    assert.ok(p.matrix[5]>=GRASS_HEIGHT.min&&p.matrix[5]<=GRASS_HEIGHT.max,'village keeps the original tall grass');
+    checkHeight(p);
     townGrass.push(p);
    }
   }
  assert.ok(townGrass.length>3000,'settlement verges are planted');
+ assert.ok(townGrass.filter(p=>p.variant==='tall').length<townGrass.length*.15);
  assert.ok(townGrass.filter(p=>p.variant==='flower').length>townGrass.length*.03,'flower patches among the grass');
  assert.ok(townGrass.some(p=>Math.hypot(p.x-real.town.x,p.z-real.town.z)<145),'old town-wide mask no longer erases verges');
  for(const path of BRISALIA_PATHS)for(const [x,z] of path.points)
@@ -143,6 +166,6 @@ function loader(scene){const material=new PBRMaterial('test-grass',scene);return
   for(let x=0;x<width;x++){const i=y*(width*4+1)+1+x*4;if(pixels[i+3]===0){clear++;assert.ok(pixels[i]+pixels[i+1]+pixels[i+2]>0,'colored transparent texels prevent black fringes');}if(pixels[i+3]===255)solid++;}
  }
  assert.ok(clear>width*height*.3&&solid>width*height*.1,'visible blades and transparent gaps');
- await fs.mkdir('artifacts/geographic-source/grass',{recursive:true});await fs.writeFile('artifacts/geographic-source/grass/validation.json',JSON.stringify({lagoonGreenPlacements:total,noExtraR16Loads:extraLoads,height:GRASS_HEIGHT,santiHeight:TRAVERSAL.playerHeight,limits:GRASS_PATCH,checks:['determinism','green material only','sand/rock/water/cliff/path exclusion','root height','50–75% of Santi height, normalized variants','budgeted queue','unready sectors retry','obstacles','LOD caps','revisit','deactivate','shader focus/contact','alpha test, no blend, no stipple']},null,2)+'\n');
+ await fs.mkdir('artifacts/geographic-source/grass',{recursive:true});await fs.writeFile('artifacts/geographic-source/grass/validation.json',JSON.stringify({lagoonGreenPlacements:total,noExtraR16Loads:extraLoads,height:GRASS_HEIGHT,santiHeight:TRAVERSAL.playerHeight,limits:GRASS_PATCH,checks:['determinism','green material only','sand/rock/water/cliff/path exclusion','root height','variant-specific fractions of Santi height, low and medium majority','budgeted queue','unready sectors retry','obstacles','LOD caps','revisit','deactivate','shader focus/contact','alpha test, no blend, no stipple']},null,2)+'\n');
  console.log('Grass LOD, habitats, streaming and player bending validated:',total,'lagoon placements;',townGrass.length,'village placements');
 })().catch(e=>{console.error(e);process.exitCode=1});

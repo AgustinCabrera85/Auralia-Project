@@ -438,7 +438,9 @@ export class CloudPieces {
     for(let i=0;i<count;i++){
       const seed=(i*.61803398875)%1;
       const yaw=i*2.3999632297+(family==='storm'?.71:0);
-      const elevation=.18+((i*.754877666)%1)*1.08;
+      // A few fair-weather banks occupy the band actually seen from a street.
+      const lowBank=family==='fair'&&i<6;
+      const elevation=lowBank?.14+.24*((i*.618033989)%1):.18+((i*.754877666)%1)*1.08;
       const direction=new Vector3(Math.sin(yaw)*Math.cos(elevation),
         Math.sin(elevation),Math.cos(yaw)*Math.cos(elevation));
       const right=new Vector3(Math.cos(yaw),0,-Math.sin(yaw));
@@ -468,7 +470,7 @@ export class CloudPieces {
         centers.push(center.x,center.y,center.z);
         offsets.push(offsetX,offsetY);
         const threshold=family==='fair'
-          ?i<2?.025:.16+(i-2)*.72/(count-2)
+          ?lowBank?.008+i*.009:.16+(i-6)*.72/(count-6)
           :.57+i*.40/(count-1);
         metas.push(threshold,i*2.39,depth);
       }

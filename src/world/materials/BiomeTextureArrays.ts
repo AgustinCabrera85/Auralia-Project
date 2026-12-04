@@ -1,5 +1,6 @@
 import { RawTexture2DArray, Scene, Texture } from '@babylonjs/core';
 import { BIOME_MATERIALS, BIOME_TEXTURE_SIZE } from './BiomeMaterialCatalog';
+import {dressMeadowPixels,meadowDetail} from './MeadowSurface';
 
 /** Two shared GPU textures instead of 34 independently bound maps per chunk. */
 export function createBiomeTextureArrays(scene:Scene):{
@@ -25,6 +26,7 @@ export function createBiomeTextureArrays(scene:Scene):{
   const ready=(async()=>{
     const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
     const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
+    const meadow=meadowDetail(size);
     try {
       // Decode one image at a time, release its bitmap immediately. No source
       // textures, large atlases, per-chunk copies or persistent Image elements.
@@ -37,6 +39,7 @@ export function createBiomeTextureArrays(scene:Scene):{
           if(disposed)return;
           ctx.clearRect(0,0,size,size);ctx.drawImage(bitmap,0,0,size,size);
           const pixels=ctx.getImageData(0,0,size,size).data;
+          if(BIOME_MATERIALS[layer].id==='pradera_templada')dressMeadowPixels(pixels,meadow,size,channel==='normal');
           (channel==='albedo'?colors:normals).set(pixels,layer*stride);
           if(channel==='albedo'){
             // Small, evenly dispersed sample of the already decoded image.

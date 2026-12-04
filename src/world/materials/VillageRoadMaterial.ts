@@ -1,4 +1,4 @@
-import { Color3, DirectionalLight, Effect, HemisphericLight, Scene, ShaderMaterial, Texture, Vector3 } from '@babylonjs/core';
+import { Color3, DirectionalLight, Effect, Scene, ShaderMaterial, Texture, Vector3 } from '@babylonjs/core';
 import { bindCharacterShadow, CHARACTER_SHADOW_GLSL, CHARACTER_SHADOW_UNIFORMS } from './CharacterShadowSampling';
 import { bindGroundLight, GROUND_LIGHT_FRAGMENT, GROUND_LIGHT_UNIFORMS, GROUND_LIGHT_VERTEX } from './OutdoorGroundLight';
 
@@ -9,6 +9,10 @@ attribute vec3 position;
 attribute vec3 normal;
 attribute vec2 uv;
 attribute vec4 color;
+#ifdef VILLAGE_VERGE
+attribute float rainExposure;
+varying float vRainExposure;
+#endif
 uniform mat4 world;
 uniform mat4 worldViewProjection;
 varying vec3 vPosition;
@@ -19,6 +23,9 @@ ${GROUND_LIGHT_VERTEX}
 void main(){
  vPosition=(world*vec4(position,1.0)).xyz;vNormal=normalize(mat3(world)*normal);vUV=uv;vColor=color;
  vLanternLight=lanternLightAt(vPosition,vNormal);
+ #ifdef VILLAGE_VERGE
+ vRainExposure=rainExposure;
+ #endif
  gl_Position=worldViewProjection*vec4(position,1.0);
 }`;
 Effect.ShadersStore[`${SHADER}FragmentShader`]=`
@@ -36,9 +43,11 @@ uniform sampler2D cobbleSurface;
 uniform sampler2D cobbleHeight;
 uniform float cobbleRepeat;
 uniform float regionalRoad;
+#ifdef VILLAGE_VERGE
+varying float vRainExposure;
+#endif
 uniform vec3 sunDirection;
 uniform vec3 sunColor;
-uniform vec3 ambientColor;
 ${GROUND_LIGHT_FRAGMENT}
 uniform vec3 cameraPosition;
 uniform vec3 fogColor;
@@ -70,38 +79,48 @@ void main(){
  float patches=roadNoise(vUV*1.35)*.72+roadNoise(vUV*4.1+vec2(7.3,2.8))*.28;
  float exposure=mix((.62+.38*patches)*vColor.g,.85+.15*patches,regionalRoad);
  exposure=mix(exposure,.92+.08*patches,square);
- float burial=mix(1.02,.34,exposure);
- float inlay=mix(smoothstep(burial-.045,burial+.045,height),smoothstep(.12,.32,height),regionalRoad);
+ float burial=mix(1.02,.27,exposure);
+ float inlay=mix(smoothstep(burial-.10,burial+.10,height),smoothstep(.12,.32,height),regionalRoad);
  vec3 tint=mix(vec3(vColor.r),vColor.rgb,regionalRoad);
  vec3 cobbles=texture2D(cobbleColor,cobbleUV).rgb*mix(vec3(1.0),vec3(.68,.74,.76),ring);
+ // Compacted fines sit between the stones. The shoulder keeps loose soil.
+ vec3 dust=vec3(.32,.27,.22)*(.78+.35*patches);
+ earth=mix(earth,dust,.39*exposure);
+ float stoneLuma=dot(cobbles,vec3(.28,.57,.15));
+ cobbles=mix(cobbles,vec3(stoneLuma)*vec3(1.03,1.0,.96),.39)*(.84+.10*patches);
  vec3 albedo=mix(earth,cobbles,inlay)*tint;
  float distanceToCamera=distance(cameraPosition,vPosition);
  float detail=1.0-smoothstep(35.0,95.0,distanceToCamera);
  vec2 bump=(texture2D(relief,vUV).rg*2.0-1.0)*.22;
  vec3 cobbleBump=texture2D(cobbleNormal,cobbleUV).rgb*2.0-1.0;
- vec3 tangentNormal=normalize(mix(vec3(bump,1.0),vec3(cobbleBump.xy*.60,cobbleBump.z),inlay));
+ vec3 tangentNormal=normalize(mix(vec3(bump,1.0),vec3(cobbleBump.xy*.81,cobbleBump.z),inlay));
  tangentNormal=normalize(mix(vec3(0.0,0.0,1.0),tangentNormal,detail));
  vec3 baseNormal=normalize(vNormal);
  vec3 T=normalize(vec3(1.0,0.0,0.0)-baseNormal*baseNormal.x),B=cross(baseNormal,T);
  vec3 N=normalize(T*tangentNormal.x+B*tangentNormal.y+baseNormal*tangentNormal.z);
  float ao=mix(1.0,surface.r,inlay)*characterAmbientVisibility(vPosition,baseNormal);
- vec3 lit=nightGround(albedo,N,ambientColor*ao);
+ float roughness=mix(.95,surface.g,inlay);
+ float rainOnRoad=smoothstep(.15,.75,baseNormal.y);
+ #ifdef VILLAGE_VERGE
+ rainOnRoad*=vRainExposure;
+ #endif
+ prepareGround(albedo,roughness,rainOnRoad,mix(.38,.20,inlay));
+ vec3 lit=nightGround(albedo,N,ao);
  if(sunColor.r>0.0){
    float diffuse=max(dot(N,sunDirection),0.0);
    vec3 halfVector=normalize(sunDirection+normalize(cameraPosition-vPosition));
-   float roughness=surface.g;
-   float glint=pow(max(dot(N,halfVector),0.0),mix(48.0,4.0,roughness))*(1.0-roughness)*.08*inlay*diffuse;
+   float glint=pow(max(dot(N,halfVector),0.0),mix(48.0,4.0,roughness))*(1.0-roughness)*.08*mix(.2,1.,inlay)*diffuse;
    lit+=sunColor*(albedo*diffuse+glint)*characterSunVisibility(vPosition);
  }
- float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
- gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),vColor.a);
+ gl_FragColor=vec4(groundOutput(lit,fogColor,distanceToCamera,fogDensity),vColor.a);
 }`;
 
 /** Inlaid stones share the earth mesh: seven 1K maps plus the shadow map, one draw. */
 export function createVillageRoadMaterial(scene:Scene,worldScale=1,regional=false):ShaderMaterial{
  const material=new ShaderMaterial(regional?'regional:cobblestone':'brisalia:earth-road',scene,{vertex:SHADER,fragment:SHADER},{
-  attributes:['position','normal','uv','color'],needAlphaBlending:true,
-  uniforms:['world','worldViewProjection','cobbleRepeat','regionalRoad','sunDirection','sunColor','ambientColor','cameraPosition','fogColor','fogDensity',...CHARACTER_SHADOW_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
+  attributes:['position','normal','uv','color',...(regional?[]:['rainExposure'])],needAlphaBlending:true,
+  defines:[...(regional?[]:['#define VILLAGE_VERGE']),...(scene.getEngine().useExactSrgbConversions?['#define USE_EXACT_SRGB_CONVERSIONS 1']:[])],
+  uniforms:['world','worldViewProjection','cobbleRepeat','regionalRoad','sunDirection','sunColor','cameraPosition','fogColor','fogDensity',...CHARACTER_SHADOW_UNIFORMS,...GROUND_LIGHT_UNIFORMS],
   samplers:['soil','gravel','relief','cobbleColor','cobbleNormal','cobbleSurface','cobbleHeight','characterShadowMap']});
  const base='/assets/terrain/biomes/textures/';
  const cobbles='/assets/terrain/brisalia/Brisalia_Adoquines_';
@@ -119,14 +138,12 @@ export function createVillageRoadMaterial(scene:Scene,worldScale=1,regional=fals
  material.setFloat('regionalRoad',regional?1:0);
  material.zOffset=-2;material.zOffsetUnits=-2;material.backFaceCulling=true;
  const sun=scene.lights.find(l=>l instanceof DirectionalLight) as DirectionalLight|undefined;
- const hemi=scene.lights.find(l=>l instanceof HemisphericLight) as HemisphericLight|undefined;
- const direction=new Vector3(.5,1,-.4),color=new Color3(.88,.82,.72),ambient=new Color3(.46,.51,.54);
+ const direction=new Vector3(.5,1,-.4),color=new Color3(.88,.82,.72);
  const observer=scene.onBeforeRenderObservable.add(()=>{
   bindCharacterShadow(material,scene);
   bindGroundLight(material,scene);
   if(sun){direction.copyFrom(sun.direction).scaleInPlace(-1).normalize();color.copyFrom(sun.diffuse).scaleInPlace(sun.intensity*.65);}
-  if(hemi)ambient.copyFrom(hemi.diffuse).scaleInPlace(.24+hemi.intensity*.35);
-  material.setVector3('sunDirection',direction);material.setColor3('sunColor',color);material.setColor3('ambientColor',ambient);
+  material.setVector3('sunDirection',direction);material.setColor3('sunColor',color);
   if(scene.activeCamera)material.setVector3('cameraPosition',scene.activeCamera.globalPosition);
   material.setColor3('fogColor',scene.fogColor);material.setFloat('fogDensity',scene.fogMode===Scene.FOGMODE_EXP2?scene.fogDensity:0);
  });

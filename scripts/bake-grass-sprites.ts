@@ -1,6 +1,6 @@
 import {ArcRotateCamera,Camera,Color4,Engine,ImportMeshAsync,Mesh,PBRMaterial,Scene,Vector3} from '@babylonjs/core';
 import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
-import {makeGrassClump} from '../src/world/grass/GrassClumpGeometry';
+import {GRASS_CARD_HALF_WIDTH,makeGrassClump} from '../src/world/grass/GrassClumpGeometry';
 import {encodeSpritePNG} from './encode-sprite-png';
 
 /** Offline orthographic silhouettes of the unchanged grass GLB, with no baked lighting. */
@@ -10,7 +10,7 @@ export async function bakeGrassSprites(){
  const scene=new Scene(engine);scene.clearColor=new Color4(0,0,0,0);
  const camera=new ArcRotateCamera('grass-bake',Math.PI/2,Math.PI/2,5,new Vector3(0,.6,0),scene);
  camera.mode=Camera.ORTHOGRAPHIC_CAMERA;camera.minZ=.01;
- camera.orthoLeft=-.6;camera.orthoRight=.6;camera.orthoBottom=-.6;camera.orthoTop=.6;
+ camera.orthoLeft=-GRASS_CARD_HALF_WIDTH;camera.orthoRight=GRASS_CARD_HALF_WIDTH;camera.orthoBottom=-.6;camera.orthoTop=.6;
  const imported=await ImportMeshAsync('/assets/grass/grass_tufts.glb',scene);
  const parts=imported.meshes.filter((m):m is Mesh=>m instanceof Mesh&&m.getTotalVertices()>0);
  for(const mesh of parts){mesh.computeWorldMatrix(true);mesh.bakeTransformIntoVertices(mesh.getWorldMatrix().clone());mesh.parent=null;mesh.position.setAll(0);mesh.rotation.setAll(0);mesh.rotationQuaternion=null;mesh.scaling.setAll(1);mesh.isVisible=false;if(mesh.material instanceof PBRMaterial)mesh.material.unlit=true;}

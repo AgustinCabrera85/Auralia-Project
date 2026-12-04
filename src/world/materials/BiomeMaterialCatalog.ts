@@ -77,8 +77,8 @@ export const BIOME_MATERIALS = [
     "label": "Pradera silvestre",
     "albedo": "/assets/terrain/biomes/textures/albedo/biome_pradera_templada_albedo_1k.webp",
     "normal": "/assets/terrain/biomes/textures/normal/biome_pradera_templada_normal_gl_1k.png",
-    "scale": 0.18,
-    "normalStrength": 0.17639999999999997,
+    "scale": 0.135,
+    "normalStrength": 0.285,
     "roughness": 0.94
   },
   {

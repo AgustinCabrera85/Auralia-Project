@@ -35,6 +35,23 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
    const progress=result.probe.samples.map(s=>Number(s.progress)).filter(Number.isFinite);
    if(progress.some((p,i)=>i>0&&p<progress[i-1]))throw Error('Progress moved backwards');
    await capture(label+'-game');
+   if(label==='meadow-before'||label==='meadow-after'||label==='palace-candles'){
+    const folder=path.join('artifacts','palace-and-meadow');await fs.mkdir(folder,{recursive:true});
+    const review=method=>evaluate("import('/tests/palace-and-meadow.browser.mjs').then(m=>m."+method+")");
+    const save=async name=>{const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(folder,name+'.png'),Buffer.from(shot.data,'base64'));};
+    if(label.startsWith('meadow')){
+      console.log(await review('meadow()'));await save(label);
+    }else{
+      await evaluate("import('/tests/brisalia-palace.browser.mjs').then(m=>m.visit())");
+      for(const room of ['pasillo','camara']){
+        for(const item of ['unarmed','lantern']){
+          console.log(await review("nightRoom('"+room+"','"+item+"')"));await save(room+'-'+item);
+        }
+      }
+      console.log(await review('checkSwitch()'));
+    }
+    if(errors.length)throw Error(JSON.stringify(errors));
+   }
    if(label==='palace'){
     console.log(JSON.stringify({visit:await evaluate(`import('/tests/brisalia-palace.browser.mjs').then(m=>m.visit())`)}));
     const palaceViews=['great-hall','corridor-corner','wardrobe','arrival-rail','planter-contact','gallery-end','arcade-bearing','roof-tiles','flowers','player','reference','gallery-front','rear-garden','bedroom','bathroom','fountain','crest','stone-detail','library-map','workshop','overview','front','court','hall','upper','stairs','ceiling','audience','audience-ceiling','flag','facade-close','stair-top','gallery-close','beam-joint','gallery-rail','roof-below','gallery-night','stair-side','portico-support','stair-landing','stair-arrival','gallery-floor','column-close','facade-standing','facade-jump','court-eave-low','court-eave-upper','court-eave-above','court-eave-corner','column-base','column-capital'];

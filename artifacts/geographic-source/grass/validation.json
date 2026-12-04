@@ -1,9 +1,23 @@
 {
-  "lagoonGreenPlacements": 1801,
+  "lagoonGreenPlacements": 1802,
   "noExtraR16Loads": 0,
   "height": {
-    "min": 1.9,
-    "max": 2.8499999999999996
+    "short": [
+      0.15,
+      0.22
+    ],
+    "medium": [
+      0.23,
+      0.34
+    ],
+    "tall": [
+      0.35,
+      0.45
+    ],
+    "flower": [
+      0.26,
+      0.36
+    ]
   },
   "santiHeight": 3.8,
   "limits": {
@@ -26,7 +40,7 @@
     "green material only",
     "sand/rock/water/cliff/path exclusion",
     "root height",
-    "50–75% of Santi height, normalized variants",
+    "variant-specific fractions of Santi height, low and medium majority",
     "budgeted queue",
     "unready sectors retry",
     "obstacles",

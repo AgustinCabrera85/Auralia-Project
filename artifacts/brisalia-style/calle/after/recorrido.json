@@ -1,0 +1,124 @@
+{
+  "spring": {
+    "season": "spring",
+    "sunHeight": 0.35695177880394174,
+    "autumn": 0,
+    "wetness": 0.13036163496654365
+  },
+  "shadows": {
+    "nearerPixels": 180306,
+    "mapWidth": 1024,
+    "casters": [
+      "brisalia:B01:shadow-shell",
+      "brisalia:B17:shadow-shell",
+      "near-tree-shadow",
+      "near-tree-shadow",
+      "near-tree-shadow",
+      "near-tree-shadow",
+      "near-tree-shadow"
+    ]
+  },
+  "grass": {
+    "fallback": "auralia-terrain-six-textures-v2",
+    "points": [
+      {
+        "x": -1293.4285714285716,
+        "z": 1647.142857142857,
+        "near": 792,
+        "sprites": 5284,
+        "residentPatches": 502,
+        "contact": {
+          "x": -1293.4285714285716,
+          "z": 1647.142857142857,
+          "companionX": -1295.9722473200318,
+          "companionZ": 1648.881153485998,
+          "companionRadius": 1.5
+        }
+      },
+      {
+        "x": -1275.4285714285716,
+        "z": 1647.142857142857,
+        "near": 878,
+        "sprites": 5403,
+        "residentPatches": 503,
+        "contact": {
+          "x": -1275.4285714285716,
+          "z": 1647.142857142857,
+          "companionX": -1285.0574148931619,
+          "companionZ": 1648.043331230104,
+          "companionRadius": 1.5
+        }
+      },
+      {
+        "x": -1257.4285714285716,
+        "z": 1647.142857142857,
+        "near": 786,
+        "sprites": 5496,
+        "residentPatches": 502,
+        "contact": {
+          "x": -1257.4285714285716,
+          "z": 1647.142857142857,
+          "companionX": -1259.682352695056,
+          "companionZ": 1647.1566513736905,
+          "companionRadius": 1.5
+        }
+      },
+      {
+        "x": -1239.4285714285716,
+        "z": 1647.142857142857,
+        "near": 669,
+        "sprites": 5520,
+        "residentPatches": 502,
+        "contact": {
+          "x": -1239.4285714285716,
+          "z": 1647.142857142857,
+          "companionX": -1246.1986375129834,
+          "companionZ": 1647.1462170255754,
+          "companionRadius": 1.5
+        }
+      }
+    ]
+  },
+  "rain": {
+    "quality": "medium",
+    "stats": {
+      "quality": "medium",
+      "drops": 5200,
+      "splashes": 800,
+      "drawCalls": 2,
+      "surfaceReady": true,
+      "surfaceProgress": 0.012307692307692308,
+      "surfaceBudget": 32,
+      "surfaceTimeBudgetMs": 0.75,
+      "surfaceQueries": 13388,
+      "surfaceLastQueries": 32,
+      "surfaceMs": 0.7000000476837158,
+      "surfaceUploads": 455,
+      "intensity": 1,
+      "disposed": false
+    },
+    "resources": {
+      "meshes": 3,
+      "textures": 1,
+      "oldRain": 0
+    },
+    "roof": {
+      "id": "B19",
+      "x": -1122.4285714285713,
+      "z": 1595.5714285714284,
+      "height": 78.97003936767578,
+      "sampled": 78.97003936767578,
+      "indexedComparisons": 79,
+      "solidBatches": 415
+    },
+    "unloadedNull": true,
+    "pause": true,
+    "lightIntensity": 0.6784818944615231,
+    "cpuMs": {
+      "samples": 324,
+      "median": 0.7000000476837158,
+      "p95": 0.9000000953674316,
+      "max": 6
+    }
+  }
+}

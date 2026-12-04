@@ -86,7 +86,7 @@ function mixWeather(a:Weather,b:Weather,t:number):WeatherMix{
 const PALETTE:Record<Season,{top:RGB;horizon:RGB}>={
   spring:{top:[.16,.49,.88],horizon:[.74,.87,.98]},
   summer:{top:[.12,.47,.85],horizon:[.78,.88,.98]},
-  autumn:{top:[.27,.49,.76],horizon:[.84,.79,.68]},
+  autumn:{top:[.18,.46,.74],horizon:[.75,.83,.86]},
   winter:{top:[.25,.43,.68],horizon:[.75,.83,.91]}
 };
 
@@ -107,7 +107,9 @@ export function sampleClimate(hoursElapsed:number,forcedWeather:Weather|null=nul
   const angle=(hour-6)*Math.PI/12;
   const rawHeight=Math.sin(angle)+seasonalTilt;
   const rawX=Math.cos(angle);
-  const rawZ=.2*Math.cos(angle+.55);
+  // Tilt the solar arc across the valley. At autumn noon eaves still cast a
+  // lateral shadow. Sunrise, sunset and the moon follow the same clock.
+  const rawZ=.2*Math.cos(angle+.55)+.84*Math.sin(angle);
   const length=Math.hypot(rawX,rawHeight,rawZ)||1;
   const sunDirection:[number,number,number]=[rawX/length,rawHeight/length,rawZ/length];
   const sunHeight=sunDirection[1];
@@ -128,10 +130,11 @@ export function sampleClimate(hoursElapsed:number,forcedWeather:Weather|null=nul
   const sunsetTint:RGB=[1,.40,.18];
   skyHorizon=color(skyHorizon,sunsetTint,twilight*(.18+.38*dayLight));
   const rainHorizon=color([.032,.050,.082],[.28,.35,.46],dayLight);
-  skyTop=color(skyTop,color([.007,.013,.028],[.14,.18,.27],dayLight),weatherMix.darken*.84);
-  skyHorizon=color(skyHorizon,rainHorizon,weatherMix.darken*.72);
+  skyTop=color(skyTop,color([.007,.013,.028],[.22,.30,.39],dayLight),Math.min(1,weatherMix.cloud*weatherMix.darken*2.0));
+  skyHorizon=color(skyHorizon,rainHorizon,Math.min(.90,weatherMix.darken*(.72+1.32*dayLight)));
   const cloudColor=color([.095,.15,.24],[.96,.97,.99],dayLight*(1-weatherMix.darken*.82));
-  const sunColor=color([1,.89,.72],[1,.62,.34],twilight);
+  const slant=(1-smooth(.19,.90,sunHeight))*(1-weatherMix.cloud*.65);
+  const sunColor=color(color([1,.93,.80],[1,.77,.51],slant),[1,.62,.34],twilight);
   return {
     elapsedHours,hour,day,season,weather,sunDirection,sunHeight,dayLight,night,twilight,
     skyTop,skyHorizon,cloudColor,sunColor,weatherMix

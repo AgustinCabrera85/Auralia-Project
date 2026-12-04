@@ -3,6 +3,7 @@ import {setMaterialLightBudget} from '../SceneLightBudget';
 import type {PalaceSurface} from './PalaceSurfaceMaps';
 import type {PreparedSurface} from './PalaceSurfaceWorker';
 import {PalaceWeathering} from './PalaceWeathering';
+import {ExposedRainMaterial} from '../materials/ExposedRainMaterial';
 const SHARED='/assets/buildings/brisalia-rev3-final/shared_textures/';
 async function surfaceDetail(file:string){
   const image=new Image();image.src=SHARED+file;await image.decode();
@@ -10,32 +11,41 @@ async function surfaceDetail(file:string){
   const context=canvas.getContext('2d',{willReadFrequently:true})!;context.drawImage(image,0,0,1024,1024);
   return context.getImageData(0,0,1024,1024).data;
 }
-export async function palaceMaterials(scene:Scene,floorHeight=0){
+export async function palaceMaterials(scene:Scene,floorHeight=0,signal?:AbortSignal){
   const [stoneDetail,clayDetail]=await Promise.all([surfaceDetail('0040a7db35e55792.jpg'),surfaceDetail('18c7fb962f5ea055.webp')]);
+  signal?.throwIfAborted();
   const surfaces=await new Promise<Record<PalaceSurface,PreparedSurface>>((resolve,reject)=>{
     const worker=new Worker(new URL('./PalaceSurfaceWorker.ts',import.meta.url),{type:'module'});
-    worker.onmessage=({data})=>{worker.terminate();data.error?reject(new Error(data.error)):resolve(data.surfaces);};
-    worker.onerror=e=>{worker.terminate();reject(new Error(e.message));};
+    const abort=()=>{worker.terminate();reject(signal?.reason);};
+    const finish=()=>{signal?.removeEventListener('abort',abort);worker.terminate();};
+    signal?.addEventListener('abort',abort,{once:true});
+    worker.onmessage=({data})=>{finish();data.error?reject(new Error(data.error)):resolve(data.surfaces);};
+    worker.onerror=e=>{finish();reject(new Error(e.message));};
     worker.postMessage({stone:stoneDetail,clay:clayDetail},[stoneDetail.buffer,clayDetail.buffer]);
   });
   // A single copy serves every material using the same surface. Cross a real
   // frame boundary between uploads and mip generation while the player moves.
   const textures=new Map<PalaceSurface,{albedo:RawTexture;normal:RawTexture;orm:RawTexture}>();
+  const uploaded:RawTexture[]=[];
   const upload=async(surface:PalaceSurface,name:string,bytes:Uint8Array,gamma:boolean)=>{
     await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    signal?.throwIfAborted();
     const {size}=surfaces[surface];
     const texture=RawTexture.CreateRGBATexture(bytes,size,size,scene,true,false,Texture.TRILINEAR_SAMPLINGMODE);
+    uploaded.push(texture);
     texture.name='palace:'+surface+':'+name;texture.gammaSpace=gamma;
     texture.wrapU=texture.wrapV=Texture.WRAP_ADDRESSMODE;texture.anisotropicFilteringLevel=8;
     return texture;
   };
-  for(const surface of Object.keys(surfaces) as PalaceSurface[]){
-    const maps=surfaces[surface];
-    const albedo=await upload(surface,'albedo',maps.albedo,true);
-    const normal=await upload(surface,'normal-height',maps.normalHeight,false);
-    const orm=await upload(surface,'occlusion-roughness-metallic',maps.orm,false);
-    textures.set(surface,{albedo,normal,orm});
-  }
+  try{
+    for(const surface of Object.keys(surfaces) as PalaceSurface[]){
+      const maps=surfaces[surface];
+      const albedo=await upload(surface,'albedo',maps.albedo,true);
+      const normal=await upload(surface,'normal-height',maps.normalHeight,false);
+      const orm=await upload(surface,'occlusion-roughness-metallic',maps.orm,false);
+      textures.set(surface,{albedo,normal,orm});
+    }
+  }catch(error){for(const texture of uploaded)texture.dispose();throw error;}
   const result=new Map<string,PBRMaterial>();
   const make=(name:string,color:string,surface?:PalaceSurface)=>{
     const m=new PBRMaterial('palace:'+name,scene);
@@ -56,9 +66,7 @@ export async function palaceMaterials(scene:Scene,floorHeight=0){
     setMaterialLightBudget(m,5);result.set(name,m);return m;
   };
   make('floorOak','#ffffff','floorboards');make('plaster','#ffffff');make('stone','#d9c9aa','limestone');make('oak','#ffffff');make('roof','#ffffff','clay');make('paving','#ffffff','flagstone');make('masonry','#ffffff','masonry');make('stairStone','#d5c4a5','cutstone');
-  for(const [name,color] of [['roofTile','#ffffff'],['roofHoney','#ffdfb2'],['roofRusset','#d9a48b']]){
-    make(name,color,'clay');
-  }
+  make('roofTile','#ffffff','clay');
   make('trim','#cdbb9c','cutstone');make('column','#d2c2a5','cutstone');
   const photographic=(name:string,color:string,normal:string,orm:string,sx:number,sy:number,bump:number)=>{
     const m=result.get(name)!;
@@ -79,13 +87,17 @@ export async function palaceMaterials(scene:Scene,floorHeight=0){
   oak.albedoColor.set(.93,.78,.59);oak.useParallax=false;
   oak.metadata={...oak.metadata,grainAxis:'local V / timber length'};
   make('garden','#ffffff','earth');
+  for(const name of ['roof','roofTile','garden'])new ExposedRainMaterial(result.get(name)!);
   for(const name of ['stone','trim','column','plaster','oak','paving','garden','masonry','stairStone'])new PalaceWeathering(result.get(name)!,floorHeight,name==='garden');
-  for(const [name,color] of [['leaf','#45612a'],['flowerPink','#e679a1'],['flowerCream','#fff1d9'],['flowerBlue','#9986cc'],['pollen','#d9a836']]){
-    const m=make(name,color);m.roughness=.92;m.backFaceCulling=false;m.environmentIntensity=.25;
+  const flowers=make('flowers','#ffffff');flowers.roughness=.92;flowers.backFaceCulling=false;flowers.environmentIntensity=.25;
+  for(const [name,color,metal,roughness] of [
+    ['iron','#343936',.72,.63],['brass','#c89c4c',.67,.45],['gold','#d3a544',.76,.38]
+  ] as const){
+    const material=make(name,color);material.metallic=metal;material.roughness=roughness;
   }
-  make('iron','#343936').metallic=.6;make('brass','#c89c4c').metallic=.28;make('gold','#d3a544').metallic=.35;
   make('velvet','#803d42','cloth');make('linen','#f4e4c1','cloth');make('rose','#e99ab0','cloth');make('sage','#4b692f');make('ceramic','#e8e6d6');make('pottery','#a77b51');make('hidden','#ffffff');
   const glass=make('glass','#b9dedc');glass.alpha=.26;glass.roughness=.18;glass.backFaceCulling=false;
+  const wax=make('wax','#e8cb95');wax.roughness=.84;
   const glow=make('light','#ffe4a1');glow.emissiveColor.set(1,.63,.2);
   const banner=make('banner','#ffffff','cloth'),texture=new DynamicTexture('palace:lantern-banner',{width:256,height:512},scene,false),ctx=texture.getContext() as unknown as CanvasRenderingContext2D;
   const cloth=ctx.createLinearGradient(0,0,256,0);cloth.addColorStop(0,'#c99838');cloth.addColorStop(.2,'#f2cd68');cloth.addColorStop(.5,'#edc05a');cloth.addColorStop(.8,'#ffe093');cloth.addColorStop(1,'#c99838');

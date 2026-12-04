@@ -57,6 +57,7 @@ export type VegetationPlacement = {
   yaw: number;
   obstacleRadius: number;
   castleBorder?:true;
+  vergeAccent?:true;
 };
 
 const kinds: readonly VegetationKind[] = ['arbolito1','arbolito2','arbolito3','plantitas1','arbolitoSeco','tronco1'];
@@ -200,32 +201,40 @@ export function *vegetationForChunkSteps(cx:number,cz:number,exclusions:readonly
       Math.abs(e.x-(cx+.5)*size)<size/2+e.radius+3&&Math.abs(e.z-(cz+.5)*size)<size/2+e.radius+3);
     for(const [index,kind] of BRISALIA_PLANT_ASSETS.entries()){
       const count=[14,9,17][index],chance=[.46,.36,.53][index];
-      for(let i=0;i<count;i++){
+      // A handful of existing flowering assets punctuate the walking view.
+      // Their candidates use a separate seed range so the original planting stays in place.
+      const vergeLimit=[9,4,4][index];
+      let filled=0;
+      for(let i=0;i<count+64&&filled<vergeLimit;i++){
         if(i%4===0)yield;
         const seed=VEGETATION_CONFIG.seed+19000+index*1009+i*17;
         const x=(cx+hash01(cx,cz,seed+1))*size,z=(cz+hash01(cx,cz,seed+2))*size;
         const lx=x-town.x,lz=z-town.z;
         const edge=brisaliaRoadEdge(lx,lz);
         const inVerge=edge<7*BRISALIA_SCALE&&lz<-8*BRISALIA_SCALE;
-        if(!inVerge&&(Math.hypot(lx,lz)>300||isStarterArea(x,z)))continue;
+        const accent=i>=count;
+        const meadowPocket=accent&&edge>5.5&&edge<24&&clusterAt(x,z)>.47&&lz<-8*BRISALIA_SCALE;
+        if(accent&&!(inVerge&&edge>=1.5&&edge<=6.5||meadowPocket))continue;
+        if(!inVerge&&!meadowPocket&&(Math.hypot(lx,lz)>300||isStarterArea(x,z)))continue;
         const patch=clusterAt(x,z);
-        if(hash01(cx,cz,seed+3)>chance*(inVerge?1.35:.8)*(.35+.95*patch))continue;
+        if(!accent&&hash01(cx,cz,seed+3)>chance*(inVerge?1.35:.8)*(.35+.95*patch))continue;
         const masks=geographyMasks(x,z);
-        if((!inVerge&&masks.road>VEGETATION_CONFIG.roadMaskLimit)||masks.lake>.2||masks.river>.2)continue;
+        if((!inVerge&&!meadowPocket&&masks.road>VEGETATION_CONFIG.roadMaskLimit)||masks.lake>.2||masks.river>.2)continue;
         const surface=nearTerrainSurfaceAt(x,z,gridHeight),h=surface.height;
         if(h<(activeGeography()?.source.seaLevel??MAINLAND.waterLevel)+.8)continue;
         const inlandWater=waterSurfaceAt(x,z);
         if(inlandWater&&h<inlandWater.level+.45)continue;
         const support=terrainFootprintAt(x,z,.4,gridHeight);
         if(support.maxSlope>.46||support.maxHeight-support.minHeight>.35)continue;
-        const scale=VEGETATION_CONFIG.baseScale[kind]*(.85+.3*hash01(cx,cz,seed+4));
+        const scale=VEGETATION_CONFIG.baseScale[kind]*(.85+.3*hash01(cx,cz,seed+4))*(accent?1.15:1);
         const clearance=VEGETATION_CONFIG.crownRadius[kind]*scale;
         if(edge<clearance+1.4||inBrisaliaFootprint(lx,lz,clearance+1.6)||
           (world.vegetationClearanceAt?.(x,z)??Infinity)<clearance+.5||vegetationTouchesWater(world,x,z,clearance+.4))continue;
         if(obstacles.some(e=>Math.hypot(x-e.x,z-e.z)<e.radius+clearance)||
           placements.some(p=>p.obstacleRadius>0&&Math.hypot(x-p.x,z-p.z)<p.obstacleRadius+clearance))continue;
         placements.push({kind,x,y:support.minHeight-.03,z,scale,
-          yaw:hash01(cx,cz,seed+5)*Math.PI*2,obstacleRadius:0});
+          yaw:hash01(cx,cz,seed+5)*Math.PI*2,obstacleRadius:0,...(accent?{vergeAccent:true as const}:{})});
+        if(accent)filled++;
       }
     }
   }

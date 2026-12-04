@@ -1,17 +1,21 @@
-import {Color3,DirectionalLight,HemisphericLight,Mesh,PointLight,Scene,ShadowGenerator,TransformNode,Vector3,VertexData,type PBRMaterial} from '@babylonjs/core';
+import {Color3,DirectionalLight,HemisphericLight,Mesh,PointLight,Scene,ShadowGenerator,TransformNode,Vector3,VertexData,type AbstractMesh,type PBRMaterial} from '@babylonjs/core';
 import {PALACE_SCALE,BRISALIA_PALACE_SITE,palaceLocal} from './PalaceSite';
+import {PALACE_LIGHT_LAYER,PALACE_ACTOR_LAYER} from './PalaceLightLayers';
+export {PALACE_ACTOR_LAYER} from './PalaceLightLayers';
 import {PalaceCollision} from './PalaceCollision';
 import {palaceMaterials} from './PalaceMaterials';
 import {boxGeometry,face,geometry,unionBoxes,type Box} from './PalaceGeometry';
 import type {Anchor,DoorSpec,Part} from './PalaceModel';
 import type {compilePalace} from './PalaceWorker';
+import {loadPalaceGeometry} from './PalaceGeometryAsset';
 import {PalaceFountain} from './PalaceFountain';
 import {PalaceVegetation} from './PalaceVegetation';
 import {expandX,expandZ} from './PalaceExpansion';
 import {PALACE_INTERACTIONS} from './PalaceInteractions';
 import {TRAVERSAL} from '../../game/traversalRules';
+import {setLightEnabled} from '../SceneLightBudget';
 
-type Leaf={pivot:TransformNode;target:number;hinge:Vector3;axis:Vector3;length:number;clearance:number;mesh:Mesh};
+type Leaf={pivot:TransformNode;target:number;hinge:Vector3;axis:Vector3;length:number;clearance:number;mesh:AbstractMesh};
 type Door={id:string;center:Vector3;root:TransformNode;leaves:Leaf[];open:boolean;blocked:boolean;progress:number;width:number;exterior:boolean};
 const swing=(progress:number)=>progress*progress*(3-2*progress);
 function leafDistance(leaf:Leaf,p:Vector3,angle:number){
@@ -30,10 +34,9 @@ function sweepBlocked(leaf:Leaf,p:Vector3,from:number,to:number){
   // Someone already close to an open leaf can still swing it away from them.
   return nearest<Math.min(start,leaf.clearance)-1e-6;
 }
-const PALACE_LIGHT_LAYER=0x10000000;
 const yieldFrame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
-/** The town startup never awaits this building. Geometry is compiled off-thread;
- * GPU objects are uploaded in small batches, then collision becomes resident. */
+/** The distant town doesn't load the palace. Near it, install the baked mesh
+ * and its colliders in slices before enabling interaction. */
 export class BrisaliaPalace{
   readonly root:TransformNode;
   readonly collision=new PalaceCollision();
@@ -41,16 +44,23 @@ export class BrisaliaPalace{
   anchors:Anchor[]=[];
   loaded=false;error:string|null=null;
   private pending:Promise<void>|null=null;
-  private worker:Worker|null=null;
+  private readonly loadController=new AbortController();
   private disposed=false;
   private parts:{mesh:Mesh;detail:boolean;hidden:boolean}[]=[];
   private materials=new Map<string,PBRMaterial>();
   private lamps:Vector3[]=[];
+  private chandeliers=new Set<Vector3>();
   private lights:PointLight[]=[];
+  private moonSource:DirectionalLight|null=null;
+  private sourceMoonMask=0;
+  private readonly localMaps=new Map<PointLight,ShadowGenerator>();
+  private shadowAnchor:Vector3|null=null;
+  private doorShadowDirty=false;
   private fountain:PalaceFountain|null=null;
   private vegetation:PalaceVegetation|null=null;
-  private shadowCandidates:Mesh[]=[];
-  private shadowCasters=new Set<Mesh>();
+  private doorShapes=new Map<string,{panel:Mesh;handle:Mesh}>();
+  private shadowCandidates:AbstractMesh[]=[];
+  private shadowCasters=new Set<AbstractMesh>();
   private palaceSun:DirectionalLight|null=null;
   private palaceShadows:ShadowGenerator|null=null;
   private palaceAmbient:HemisphericLight|null=null;
@@ -60,8 +70,11 @@ export class BrisaliaPalace{
   private loadFocus=Vector3.Zero();
   private revealing=false;
   private tick=.2;
+  private nextLightingUpdate=0;
+  private candleTime=0;
   readonly stats={buildMs:0,batches:0,triangles:0,visibleBatches:0,doors:0};
-  constructor(private scene:Scene,parent:TransformNode,readonly floorHeight:number,private shadows?:ShadowGenerator){
+  constructor(private scene:Scene,parent:TransformNode,readonly floorHeight:number,private shadows?:ShadowGenerator,
+    private readonly renderingPaused=()=>false,private readonly arrivalLighting?:()=>{night:number;carried?:PointLight|null}){
     this.root=new TransformNode('brisalia:palace-astra-v1',scene);this.root.parent=parent;
     this.root.position.set(BRISALIA_PALACE_SITE.x,floorHeight,BRISALIA_PALACE_SITE.z);
     this.root.rotation.y=BRISALIA_PALACE_SITE.yaw;this.root.scaling.setAll(PALACE_SCALE);
@@ -76,12 +89,19 @@ export class BrisaliaPalace{
     return this.pending;
   }
   private async load(){
-    const start=performance.now(),worker=this.worker=new Worker(new URL('./PalaceWorker.ts',import.meta.url),{type:'module'});
-    const result=await new Promise<ReturnType<typeof compilePalace>>((resolve,reject)=>{
-      worker.onmessage=e=>e.data.error?reject(new Error(e.data.error)):resolve(e.data.result);
-      worker.onerror=e=>reject(new Error(e.message));worker.postMessage({build:true});
-    });worker.terminate();this.worker=null;if(this.disposed)return;
-    this.materials=await palaceMaterials(this.scene,this.floorHeight);if(this.disposed){this.materials.forEach(m=>m.dispose(false,true));return;}this.root.setEnabled(false);
+    const start=performance.now();
+    const [model,palette]=await Promise.allSettled([
+      loadPalaceGeometry(this.loadController.signal),palaceMaterials(this.scene,this.floorHeight,this.loadController.signal)
+    ]);
+    if(palette.status==='fulfilled')this.materials=palette.value;
+    if(this.disposed||model.status==='rejected'||palette.status==='rejected'){
+      this.materials.forEach(m=>m.dispose(false,true));this.materials.clear();
+      if(this.disposed)return;
+      if(model.status==='rejected')throw model.reason;
+      if(palette.status==='rejected')throw palette.reason;
+    }
+    const result=model.value;
+    this.root.setEnabled(false);
     const sun=this.shadows?.getLight();
     if(sun instanceof DirectionalLight){
       this.palaceSun=new DirectionalLight('palace:sun',sun.direction.clone(),this.scene);
@@ -93,7 +113,12 @@ export class BrisaliaPalace{
       // This map covers the full palace footprint. A smaller bias creates
       // self-shadow bands across the large, nearly horizontal garden slabs.
       this.palaceShadows.usePoissonSampling=true;this.palaceShadows.bias=.001;this.palaceShadows.normalBias=.08;this.palaceShadows.darkness=.12;
-      this.palaceShadows.getShadowMap()!.refreshRate=6;
+      this.palaceShadows.getShadowMap()!.refreshRate=0;
+      const moon=this.scene.getLightByName('luz-lunar');
+      if(moon instanceof DirectionalLight){
+        this.moonSource=moon;this.sourceMoonMask=moon.excludeWithLayerMask;
+        moon.excludeWithLayerMask|=PALACE_LIGHT_LAYER;
+      }
     }
     const ambient=this.scene.getLightByName('ambiente');
     if(ambient instanceof HemisphericLight){
@@ -101,7 +126,12 @@ export class BrisaliaPalace{
       this.palaceAmbient=new HemisphericLight('palace:ambient',new Vector3(0,1,0),this.scene);
       this.palaceAmbient.includeOnlyWithLayerMask=PALACE_LIGHT_LAYER;this.palaceAmbient.renderPriority=18;
     }
-    for(let i=0;i<2;i++){const light=new PointLight('palace:local-lantern'+i,Vector3.Zero(),this.scene);light.diffuse=new Color3(1,.69,.32);light.renderPriority=19;light.intensity=0;light.range=19;light.includeOnlyWithLayerMask=PALACE_LIGHT_LAYER;this.lights.push(light);}
+    for(let i=0;i<2;i++){
+      const light=new PointLight('palace:local-lantern'+i,Vector3.Zero(),this.scene);
+      light.diffuse=new Color3(1,.60,.27);light.renderPriority=19;light.intensity=0;light.range=19;
+      light.includeOnlyWithLayerMask=PALACE_LIGHT_LAYER|PALACE_ACTOR_LAYER;
+      this.lights.push(light);
+    }
     let deadline=performance.now()+5;
     for(const p of result.batches){
       const mesh=this.mesh(p.id,p.data,p.material);mesh.isVisible=p.material!=='hidden';
@@ -111,7 +141,11 @@ export class BrisaliaPalace{
       if(performance.now()>deadline){await yieldFrame();if(this.disposed)return;deadline=performance.now()+5;}
     }
     for(const d of result.doors){this.makeDoor(d);if(performance.now()>deadline){await yieldFrame();if(this.disposed)return;deadline=performance.now()+5;}}
-    this.anchors=result.anchors;this.lamps=result.lamps.map(p=>Vector3.TransformCoordinates(Vector3.FromArray(p),this.root.computeWorldMatrix(true)));
+    this.anchors=result.anchors;
+    const rootWorld=this.root.computeWorldMatrix(true);
+    const worldPoint=(p:readonly number[])=>Vector3.TransformCoordinates(Vector3.FromArray(p),rootWorld);
+    this.chandeliers=new Set(result.chandeliers.map(worldPoint));
+    this.lamps=[...result.lamps.map(worldPoint),...this.chandeliers];
 
     this.fountain=new PalaceFountain(this.scene,this.root,new Vector3(0,-1.2,-16),this.materials,result.fountain,this.palaceSun??undefined);
     for(const m of this.fountain.meshes){this.parts.push({mesh:m,detail:false,hidden:false});this.stats.triangles+=m.getTotalIndices()/3;}
@@ -132,16 +166,57 @@ export class BrisaliaPalace{
     for(const part of this.parts){
       if(part.hidden||part.detail)continue;
       part.mesh.isVisible=true;
-      if(++shown%8===0){await yieldFrame();if(this.disposed)return;}
+      if(!this.renderingPaused()&&++shown%8===0){await yieldFrame();if(this.disposed)return;}
     }
+    if(this.renderingPaused()&&nearby){
+      const lighting=this.arrivalLighting?.();
+      if(lighting&&lighting.night>.15)this.updateLocalShadows(true,null,lighting.carried??null,false);
+      this.fountain.update(0,this.loadFocus,1,true);
+      await this.prepareArrivalShaders();
+      if(this.disposed)return;
+    }
+    this.palaceShadows?.getShadowMap()?.resetRefreshCounter();
     this.revealing=false;
     this.loaded=true;this.stats.batches=this.parts.length;this.stats.doors=this.doors.length;this.stats.buildMs=performance.now()-start;
+  }
+  private async prepareArrivalShaders(){
+    // An explicit trip holds the previous image. Start the real material and
+    // shadow passes here, including the door and foliage instancing variants.
+    const variants=new Map<string,Mesh>();
+    for(const mesh of this.root.getChildMeshes()){
+      if(!(mesh instanceof Mesh)||!mesh.material||mesh.metadata?.collisionOnly)continue;
+      const instanced=mesh.instances.length>0||mesh.hasThinInstances;
+      const key=[mesh.material.uniqueId,instanced,mesh.lightSources.map(light=>light.uniqueId).join(',')].join('/');
+      if(!variants.has(key))variants.set(key,mesh);
+    }
+    // Texture IO or a context loss must never stall entry for an optional
+    // prewarm. The renderer continues preparing any outstanding variants.
+    const until=performance.now()+900;
+    // Outdoors the local cubes have no casters yet. Include a representative
+    // of each caster layout for the readiness check while rendering is paused.
+    const casters=[...variants.values()].filter(mesh=>this.shadowCandidates.includes(mesh));
+    const idleMaps=[...this.localMaps.values()].filter(g=>g.darkness===1).map(g=>{
+      const map=g.getShadowMap()!,previous=map.renderList;
+      map.renderList=casters;
+      return {map,previous};
+    });
+    try{
+      do{
+        const slice=performance.now()+5;
+        for(const [key,mesh] of variants){
+          if(mesh.isReady(true))variants.delete(key);
+          if(performance.now()>=slice)break;
+        }
+        if(!variants.size)return;
+        await yieldFrame();
+      }while(!this.disposed&&performance.now()<until);
+    }finally{if(!this.disposed)for(const {map,previous} of idleMaps)map.renderList=previous;}
   }
   private mesh(name:string,g:Part['data']|ReturnType<typeof compilePalace>['batches'][number]['data'],material:string,parent=this.root){
     const m=new Mesh('palace:'+name,this.scene),v=new VertexData();Object.assign(v,g);v.applyToMesh(m);m.parent=parent;m.material=this.materials.get(material)!;
     m.layerMask|=PALACE_LIGHT_LAYER;
     m.isPickable=material!=='hidden';m.visibility=material==='hidden'?0:1;m.checkCollisions=false;m.metadata={palace:true,collisionOnly:material==='hidden'};m.receiveShadows=material!=='hidden';m.computeWorldMatrix(true);
-    if(!['hidden','glass','light','banner','roofTile','roofHoney','roofRusset'].includes(material))this.shadowCandidates.push(m);return m;
+    if(!['hidden','glass','light','banner','roofTile'].includes(material))this.shadowCandidates.push(m);return m;
   }
   private makeDoor({opening:o,thickness}:DoorSpec){
     const root=new TransformNode('palace:door:'+o.id,this.scene);root.parent=this.root;
@@ -153,20 +228,8 @@ export class BrisaliaPalace{
       // Place the hinge on the finished face of the jamb so the open oak panel
       // and its raised mouldings both clear the masonry.
       pivot.position.z=-dir*(thickness/2+.08+t/2+.04);
-      const g=o.id==='PB-D001'?this.archLeaf(a,b,i===0?-o.width/2:o.width/2,t,o.width/4):boxGeometry([a+.015,b-.015,0,o.height-.025,-t/2,t/2],geometry(),true);
-      const mouldings:Box[]=[],hardware:Box[]=[],top=o.id==='PB-D001'?2.9:o.height-.13;
-      for(const s of [-1,1]){
-        const za=s<0?-t/2-.035:t/2,zb=za+.035;
-        for(const x of [a+.07,b-.14])mouldings.push([x,x+.07,.12,top,za,zb]);
-        for(const y of [.12,.8,1.7,top-.07])mouldings.push([a+.14,b-.14,y,y+.07,za,zb]);
-        const handle=i===0?b-.22:a+.22,base=s*(t/2+.035);
-        hardware.push([handle-.025,handle+.025,1.02,1.28,Math.min(base,base+s*.09),Math.max(base,base+s*.09)]);
-      }
-      const panels=unionBoxes(mouldings,geometry(),true),offset=g.positions.length/3;
-      g.positions.push(...panels.positions);g.normals.push(...panels.normals);g.uvs.push(...panels.uvs);g.indices.push(...panels.indices.map(n=>n+offset));
-      const leaf=this.mesh(o.id+':leaf'+i,g,'oak',pivot);this.collision.doors.push(leaf);
-      this.mesh(o.id+':handle'+i,unionBoxes(hardware),'brass',pivot);
-      if(o.id==='PB-D001'){const straps:Box[]=[];for(const sign of [-1,1])for(const y of [.46,1.48,2.5])straps.push([a+.05,b-.05,y,y+.075,sign<0?-t/2-.055:t/2+.035,sign<0?-t/2-.035:t/2+.055]);this.mesh(o.id+':ironwork'+i,unionBoxes(straps),'iron',pivot);}
+      const leaf=this.makeDoorPanel(o,i,a,b,t,pivot);
+      this.collision.doors.push(leaf);
       const target=dir*side*(o.angle_deg??100)*Math.PI/180;
       const axis=Vector3.TransformNormal(new Vector3(side,0,0),root.computeWorldMatrix(true)).normalize();
       pivot.rotation.y=target;pivot.computeWorldMatrix(true);
@@ -175,6 +238,36 @@ export class BrisaliaPalace{
         clearance:TRAVERSAL.playerRadius+(t/2+.035)*PALACE_SCALE,mesh:leaf});
     }
     this.doors.push({id:o.id,center:Vector3.TransformCoordinates(new Vector3(o.center_xyz[0],o.bottom_y+1,o.center_xyz[2]),this.root.computeWorldMatrix(true)),root,leaves,open:true,blocked:false,progress:1,width:o.width*PALACE_SCALE,exterior:Math.abs(o.center_xyz[0])>=39.9||o.center_xyz[2]<.25||o.center_xyz[2]>69.75});
+  }
+  private makeDoorPanel(o:DoorSpec['opening'],i:number,a:number,b:number,t:number,pivot:TransformNode):AbstractMesh{
+    const arch=o.id==='PB-D001';
+    const key=[a.toFixed(7),b.toFixed(7),o.height,t,arch].join(':');
+    const shape=this.doorShapes.get(key);
+    if(shape){
+      const panel=shape.panel.createInstance('palace:'+o.id+':leaf'+i);
+      const handle=shape.handle.createInstance('palace:'+o.id+':handle'+i);
+      for(const instance of [panel,handle]){
+        instance.parent=pivot;instance.layerMask|=PALACE_LIGHT_LAYER;
+        instance.metadata=instance.sourceMesh.metadata;this.shadowCandidates.push(instance);
+      }
+      return panel;
+    }
+    const g=arch?this.archLeaf(a,b,i===0?-o.width/2:o.width/2,t,o.width/4):boxGeometry([a+.015,b-.015,0,o.height-.025,-t/2,t/2],geometry(),true);
+    const mouldings:Box[]=[],hardware:Box[]=[],top=arch?2.9:o.height-.13;
+    for(const s of [-1,1]){
+      const za=s<0?-t/2-.035:t/2,zb=za+.035;
+      for(const x of [a+.07,b-.14])mouldings.push([x,x+.07,.12,top,za,zb]);
+      for(const y of [.12,.8,1.7,top-.07])mouldings.push([a+.14,b-.14,y,y+.07,za,zb]);
+      const handle=i===0?b-.22:a+.22,base=s*(t/2+.035);
+      hardware.push([handle-.025,handle+.025,1.02,1.28,Math.min(base,base+s*.09),Math.max(base,base+s*.09)]);
+    }
+    const panels=unionBoxes(mouldings,geometry(),true),offset=g.positions.length/3;
+    g.positions.push(...panels.positions);g.normals.push(...panels.normals);g.uvs.push(...panels.uvs);g.indices.push(...panels.indices.map(n=>n+offset));
+    const panel=this.mesh(o.id+':leaf'+i,g,'oak',pivot);
+    const handle=this.mesh(o.id+':handle'+i,unionBoxes(hardware),'brass',pivot);
+    if(arch){const straps:Box[]=[];for(const sign of [-1,1])for(const y of [.46,1.48,2.5])straps.push([a+.05,b-.05,y,y+.075,sign<0?-t/2-.055:t/2+.035,sign<0?-t/2-.035:t/2+.055]);this.mesh(o.id+':ironwork'+i,unionBoxes(straps),'iron',pivot);}
+    this.doorShapes.set(key,{panel,handle});
+    return panel;
   }
   private archLeaf(a:number,b:number,offset:number,t:number,horizontalScale=1){
     const g=geometry(),radius=3.6333333333;
@@ -229,11 +322,12 @@ export class BrisaliaPalace{
       d.leaves.some(l=>sweepBlocked(l,p,l.pivot.rotation.y,l.target*fraction));
     if(d.blocked)return;
     d.progress=next;
+    this.doorShadowDirty=true;
     for(const l of d.leaves){
       l.pivot.rotation.y=l.target*fraction;l.pivot.computeWorldMatrix(true);l.mesh.computeWorldMatrix(true);
     }
   }
-  update(dt:number,p:Vector3,night:number){
+  update(dt:number,p:Vector3,night:number,carried?:PointLight|null){
     const distance=Math.hypot(p.x-BRISALIA_PALACE_SITE.x,p.z-BRISALIA_PALACE_SITE.z);
     if(!this.loaded){
       this.loadFocus.copyFrom(p);
@@ -241,36 +335,117 @@ export class BrisaliaPalace{
       if(!this.pending&&distance<520)void this.ensureNear(p.x,p.z).catch(()=>{});
       return;
     }
-    if(distance>=750){this.root.setEnabled(false);for(const light of this.lights)light.intensity=0;this.syncShadows(p,false);return;}
+    if(distance>=750){
+      this.root.setEnabled(false);for(const light of this.lights)setLightEnabled(light,false);
+      this.updateLocalShadows(false,null,null,false);this.syncShadows(p,false);return;
+    }
     for(const d of this.doors)this.moveDoor(d,dt,p);
-    this.tick+=dt;if(this.tick<.2)return;this.tick=0;
+    if(this.palaceSun)this.syncShadows(p,true);
+    const now=performance.now();
+    this.tick+=dt;if(this.tick<.2&&now<this.nextLightingUpdate)return;
+    this.nextLightingUpdate=now+200;this.candleTime+=this.tick;this.tick=0;
     this.root.setEnabled(distance<750);let visible=0;const lp=palaceLocal(p.x,p.z),localY=(p.y-this.floorHeight)/PALACE_SCALE;
     for(const part of this.parts){const center=part.mesh.getBoundingInfo().boundingBox.center;
       part.mesh.isVisible=!part.hidden&&(!part.detail||distance<250&&Math.hypot(expandX(lp.x)-center.x,expandZ(lp.z)-center.z)<32&&Math.abs(localY-center.y)<5);
       if(part.mesh.isVisible&&distance<750)visible++;}
     this.stats.visibleBatches=visible;
     for(const door of this.doors)door.root.setEnabled(Vector3.DistanceSquared(p,door.center)<(door.exterior?220:120)**2);
-    this.syncShadows(p,true);
-    const lamps=[...this.lamps].sort((a,b)=>Vector3.DistanceSquared(a,p)-Vector3.DistanceSquared(b,p));
+    if(!this.palaceSun)this.syncShadows(p,true);
+    const eye=p.add(new Vector3(0,TRAVERSAL.playerHeight*.77,0));
+    const lamps=this.lamps.filter(at=>Vector3.DistanceSquared(at,eye)<30**2)
+      .sort((a,b)=>Vector3.DistanceSquared(a,eye)-Vector3.DistanceSquared(b,eye));
+    const nearby:Vector3[]=[];
+    for(const at of lamps){
+      // Walls, closed doors and the slab above the player stop adjacent
+      // fixtures from taking either of the two active light slots.
+      const obstruction=this.collision.cameraObstruction(eye,at);
+      if(obstruction!==null&&obstruction<Vector3.Distance(eye,at)-.6)continue;
+      nearby.push(at);if(nearby.length===2)break;
+    }
     this.lights.forEach((light,i)=>{
-      const at=lamps[i],near=at?Math.max(0,1-Vector3.Distance(at,p)/30):0;
-      light.position.copyFrom(at??Vector3.Zero());light.intensity=near*(.06+night*1.7);
+      // Keep the two fixture slots stable across doorways. Changing the light
+      // count rebuilds PBR shader variants on every palace and actor mesh.
+      const at=nearby[i];setLightEnabled(light,true);
+      if(!at){light.intensity=0;return;}
+      const candle=this.chandeliers.has(at);
+      const fade=Math.min(1,Math.max(0,(30-Vector3.Distance(at,eye))/9));
+      light.position.copyFrom(at);light.range=candle?12:19;
+      const flicker=1+.025*Math.sin(this.candleTime*3.1+at.x)+.018*Math.sin(this.candleTime*5.3+at.z);
+      light.intensity=fade*(candle?(.65+night*6.2)*flicker:.06+night*1.7);
     });
+    const sheltered=localY>=-.2&&localY<15&&Math.abs(lp.x)<36&&lp.z>0&&lp.z<56&&
+      !(Math.abs(lp.x)<16&&lp.z>=18&&lp.z<=40);
+    this.updateLocalShadows(night>.15,sheltered&&this.chandeliers.has(nearby[0])?nearby[0]:null,carried??null,sheltered);
     this.materials.get('light')?.emissiveColor.set(.4+night*.6,.24+night*.39,.07+night*.13);
     this.fountain?.update(.2,p,1-night,distance<170);
+  }
+  private updateLocalShadows(night:boolean,anchor:Vector3|null,carried:PointLight|null,sheltered:boolean){
+    const fixed=this.lights[0];
+    for(const light of this.localMaps.keys())if(!night||light!==fixed&&light!==carried)light.shadowEnabled=false;
+    if(night){
+      this.syncLocalMap(fixed,anchor,!!anchor);
+      if(carried)this.syncLocalMap(carried,null,sheltered);
+    }
+    this.shadowAnchor=anchor;this.doorShadowDirty=false;
+  }
+  private syncLocalMap(light:PointLight,anchor:Vector3|null,casting:boolean){
+    let generator=this.localMaps.get(light);
+    if(!generator){
+      light.shadowMinZ=.18;light.shadowMaxZ=light.range;
+      generator=new ShadowGenerator(256,light);
+      generator.usePoissonSampling=true;generator.bias=.0018;generator.normalBias=.024;
+      this.localMaps.set(light,generator);
+      light.onDisposeObservable.addOnce(()=>this.localMaps.delete(light));
+    }
+    const map=generator.getShadowMap()!;
+    if(casting&&anchor&&anchor===this.shadowAnchor&&light.shadowEnabled&&generator.darkness===0&&!this.doorShadowDirty)return;
+    light.shadowEnabled=true;
+    // Babylon removes SHADOWCUBE from receiver shaders when renderList is
+    // empty. An invisible collision mesh keeps the variant warm outdoors.
+    if(!casting){
+      if(generator.darkness!==1){
+        generator.darkness=1;
+        map.renderList=[this.parts.find(part=>part.hidden)!.mesh];
+        map.refreshRate=0;
+      }
+      return;
+    }
+    generator.darkness=0;
+    if(light.shadowMaxZ!==light.range)light.shadowMaxZ=light.range;
+    light.computeTransformedInformation();
+    const origin=light.getAbsolutePosition(),reach=light.range;
+    const distance=(m:AbstractMesh)=>{
+      const b=m.getBoundingInfo().boundingBox,lo=b.minimumWorld,hi=b.maximumWorld;
+      return Math.max(lo.x-origin.x,0,origin.x-hi.x)**2+Math.max(lo.y-origin.y,0,origin.y-hi.y)**2+
+        Math.max(lo.z-origin.z,0,origin.z-hi.z)**2;
+    };
+    // One flame position represents four wicks. Exclude the small metal
+    // assembly and its wax from this map to avoid a giant false cage shadow.
+    map.renderList=this.shadowCandidates.filter(m=>m.isVisible&&m.isEnabled()&&
+      !['palace:brass','palace:iron','palace:wax'].includes(m.material?.name??'')&&distance(m)<reach*reach)
+      .sort((a,b)=>distance(a)-distance(b)).slice(0,40);
+    map.refreshRate=0;map.resetRefreshCounter();
   }
   private syncShadows(p:Vector3,enabled:boolean){
     if(this.palaceAmbient&&this.ambientSource){const a=this.palaceAmbient,b=this.ambientSource;a.intensity=enabled?b.intensity*.58:0;a.diffuse.copyFrom(b.diffuse);a.groundColor.copyFrom(b.groundColor);}
     if(this.palaceSun&&this.palaceShadows){
-      const source=this.shadows!.getLight() as DirectionalLight,sun=this.palaceSun;
-      sun.direction.copyFrom(source.direction);sun.diffuse.copyFrom(source.diffuse);sun.intensity=enabled?source.intensity:0;
+      const day=this.shadows!.getLight() as DirectionalLight,sun=this.palaceSun;
+      const source=this.moonSource?.isEnabled()&&this.moonSource.intensity>day.intensity?this.moonSource:day;
+      const map=this.palaceShadows.getShadowMap()!;
+      const castersChanged=enabled!==(this.shadowCasters.size>0);
+      const directionChanged=Vector3.DistanceSquared(sun.direction,source.direction)>.002**2;
+      if(directionChanged||castersChanged){
+        sun.direction.copyFrom(source.direction);
+        sun.position.set(BRISALIA_PALACE_SITE.x,this.floorHeight+12,BRISALIA_PALACE_SITE.z-30*PALACE_SCALE).subtractInPlace(sun.direction.normalizeToNew().scale(260));
+        map.resetRefreshCounter();
+      }
+      sun.diffuse.copyFrom(source.diffuse);sun.intensity=enabled?source.intensity:0;
       sun.shadowEnabled=enabled&&sun.direction.y<-.08&&sun.intensity>.08;
-      sun.position.set(BRISALIA_PALACE_SITE.x,this.floorHeight+12,BRISALIA_PALACE_SITE.z-30*PALACE_SCALE).subtractInPlace(sun.direction.normalizeToNew().scale(260));
+      if(!castersChanged)return;
       // The sealed roof deck casts the building shadow. Millimetric tile skins
       // already have physical curvature; casting them again creates aliasing.
-      const wanted=new Set(enabled?this.parts.filter(q=>!q.hidden&&!q.detail&&!['glass','light','banner','sage','rose','linen','roofTile','roofHoney','roofRusset'].includes(q.mesh.material!.name.slice(7))).map(q=>q.mesh):[]);
-      for(const m of this.shadowCasters)if(!wanted.has(m))this.palaceShadows.removeShadowCaster(m,false);
-      for(const m of wanted)if(!this.shadowCasters.has(m))this.palaceShadows.addShadowCaster(m,false);
+      const wanted=new Set(enabled?this.parts.filter(q=>!q.hidden&&!q.detail&&!['glass','light','banner','sage','rose','linen','roofTile'].includes(q.mesh.material!.name.slice(7))).map(q=>q.mesh):[]);
+      map.renderList=[...wanted];
       this.shadowCasters=wanted;return;
     }
     if(!this.shadows)return;
@@ -282,7 +457,10 @@ export class BrisaliaPalace{
     for(const m of wanted)if(!this.shadowCasters.has(m))this.shadows.addShadowCaster(m,false);
     this.shadowCasters=wanted;
   }
-  dispose(){this.disposed=true;this.syncShadows(Vector3.Zero(),false);this.worker?.terminate();this.collision.clear();this.fountain?.dispose();this.vegetation?.dispose();this.lights.forEach(l=>l.dispose());
+  dispose(){this.disposed=true;this.syncShadows(Vector3.Zero(),false);this.loadController.abort();this.collision.clear();this.fountain?.dispose();this.vegetation?.dispose();
+    for(const [light,map] of this.localMaps){light.shadowEnabled=false;map.dispose();}this.localMaps.clear();
+    this.lights.forEach(l=>l.dispose());
+    if(this.moonSource)this.moonSource.excludeWithLayerMask=(this.moonSource.excludeWithLayerMask&~PALACE_LIGHT_LAYER)|(this.sourceMoonMask&PALACE_LIGHT_LAYER);
     if(this.palaceSun){const source=this.shadows!.getLight();source.excludeWithLayerMask=(source.excludeWithLayerMask&~PALACE_LIGHT_LAYER)|(this.sourceSunMask&PALACE_LIGHT_LAYER);}
     if(this.ambientSource)this.ambientSource.excludeWithLayerMask=(this.ambientSource.excludeWithLayerMask&~PALACE_LIGHT_LAYER)|(this.sourceAmbientMask&PALACE_LIGHT_LAYER);
     this.palaceShadows?.dispose();this.palaceSun?.dispose();this.palaceAmbient?.dispose();this.root.dispose(false,false);this.materials.forEach(m=>m.dispose(false,true));}

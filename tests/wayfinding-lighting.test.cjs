@@ -52,9 +52,10 @@ const {bindGroundLight,updateGroundSky}=require('../.test-build/world/materials/
   assert.ok(active().every(l=>l.light.intensity===60&&l.characterLight.intensity===1.5),'Full night intensity');
   const ground={};
   const record=(name,value)=>{ground[name]=value;};
-  const material={setVector4:record,setInt:record,setArray4:record};
+  const material={setVector4:record,setInt:record,setArray4:record,setColor3:record,setFloat:record};
   updateGroundSky(scene,sampleClimate(0,'clear'),.2);
   bindGroundLight(material,scene);
+  assert.equal(ground.groundWetness,0);
   assert.equal(ground.groundLampCount,2,'the ground reuses the physical lamps');
   const lampX=active().map(({light})=>light.getAbsolutePosition().x);
   assert.deepEqual([ground.groundLamps[0],ground.groundLamps[4]],lampX);
@@ -69,6 +70,13 @@ const {bindGroundLight,updateGroundSky}=require('../.test-build/world/materials/
   updateGroundSky(scene,sampleClimate(12,'clear'),0);
   bindGroundLight(material,scene);
   assert.equal(ground.groundLampCount,0,'daylight skips ground lamp sampling');
+  updateGroundSky(scene,sampleClimate(14,'rain'),0,.1,ambient);
+  bindGroundLight(material,scene);
+  const damp=ground.groundWetness;
+  assert.ok(damp>0&&damp<.68,'wetting takes time');
+  updateGroundSky(scene,sampleClimate(14,'clear'),0,.1,ambient);
+  bindGroundLight(material,scene);
+  assert.ok(ground.groundWetness>0&&ground.groundWetness<damp,'rain leaves residual moisture');
   assert.equal(characterLights(body).length,0,'Returning to daylight releases PBR light slots');
   assert.equal(characterLights(npcBody).length,0,'Returning to daylight releases NPC light slots');
   system.update(1,{x:1100,z:0});

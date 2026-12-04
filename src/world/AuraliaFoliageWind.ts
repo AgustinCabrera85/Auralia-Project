@@ -63,31 +63,58 @@ type TreeColorState={autumn:number;night:number};
 /** Recolour the combined texture/vertex albedo before ordinary PBR lighting. */
 class AutumnCanopyPlugin extends MaterialPluginBase {
   constructor(material:PBRMaterial,private readonly state:TreeColorState,
-    private readonly greenOnly:boolean){
+    private readonly greenOnly:boolean,private readonly treeHeight:number){
     super(material,'AuraliaAutumnCanopy',220,{AURALIA_TREE_AUTUMN:true},true,false);
     this.registerForExtraEvents=true;
     this._enable(true);
   }
   override isCompatible(language:ShaderLanguage):boolean{return language===ShaderLanguage.GLSL;}
   override getClassName():string{return 'AuraliaAutumnCanopyPlugin';}
-  override getUniforms(){return {externalUniforms:['aurTreeSeason']};}
+  override getUniforms(){return {externalUniforms:['aurTreeSeason','aurTreeInvHeight']};}
   override getCustomCode(shaderType:string):Record<string,string>|null{
+    if(shaderType==='vertex')return {
+      CUSTOM_VERTEX_DEFINITIONS:'uniform float aurTreeInvHeight; varying vec4 aurCrownSite;',
+      CUSTOM_VERTEX_UPDATE_WORLDPOS:`
+        float treeSeed=fract(sin(dot(finalWorld[3].xz,vec2(.189,.317)))*4375.137);
+        aurCrownSite=vec4(mat3(finalWorld)*positionUpdated*
+          (aurTreeInvHeight/max(.001,length(finalWorld[1].xyz))),treeSeed);
+      `
+    };
     if(shaderType!=='fragment')return null;
     return {
       CUSTOM_FRAGMENT_DEFINITIONS:`
         uniform vec3 aurTreeSeason; // autumn amount, shared atlas mask, night amount
+        varying vec4 aurCrownSite;
       `,
-      CUSTOM_FRAGMENT_UPDATE_ALBEDO:`
-        if(aurTreeSeason.x>0.0001){
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS:`
+        {
           // Old GLBs share a bark/leaf atlas. Their green pixels alone change colour.
           float aurGreenMask=smoothstep(0.025,0.12,surfaceAlbedo.g-surfaceAlbedo.b)*
             smoothstep(0.80,1.05,surfaceAlbedo.g/max(0.001,surfaceAlbedo.r));
           float aurCanopyMask=mix(1.0,aurGreenMask,aurTreeSeason.y);
-          // Autumn gold loses saturation in moonlight. Preserve the painted shadows.
+          // A crown is more open to the sky at its upper rim. Use source
+          // coordinates so the shade stays on the branches through wind and LOD.
           float aurLeafValue=max(surfaceAlbedo.r,max(surfaceAlbedo.g,surfaceAlbedo.b));
-          aurLeafValue=mix(aurLeafValue,sqrt(max(0.0,aurLeafValue)),0.25);
-          vec3 aurLeafTint=mix(vec3(1.0,0.88,0.10),vec3(.49,.52,.50),aurTreeSeason.z);
-          surfaceAlbedo=mix(surfaceAlbedo,aurLeafTint*aurLeafValue,aurTreeSeason.x*aurCanopyMask);
+          float canopyTier=smoothstep(.40,.98,aurCrownSite.y);
+          float rim=smoothstep(.13,.58,length(aurCrownSite.xz));
+          float clusters=sin(aurCrownSite.x*18.+aurCrownSite.y*13.+aurCrownSite.w*6.)*
+            sin(aurCrownSite.z*16.-aurCrownSite.y*11.);
+          float openness=clamp(.04+.66*canopyTier+.23*rim+.15*clusters,0.,1.);
+          // The shaded underside and canopy-facing normals also give green
+          // summer foliage a volume. Keep the source blossoms and bark pigments.
+          surfaceAlbedo*=mix(1.,mix(.73,1.08,openness),aurCanopyMask);
+          float aurGold=clamp(.05+.40*aurCrownSite.w+.58*openness+.12*aurLeafValue,0.,1.);
+          vec3 aurLeafTint=mix(vec3(.57,.245,.034),vec3(1.14,.89,.23),aurGold);
+          float moonValue=dot(aurLeafTint,vec3(.25,.62,.13));
+          float nightShelter=mix(.38,.95,openness);
+          aurLeafTint=mix(aurLeafTint,moonValue*vec3(1.05,1.,.90),.64*aurTreeSeason.z)
+            *mix(1.,nightShelter,aurTreeSeason.z);
+          vec3 gold=aurLeafTint*aurLeafValue*mix(.52,1.36,openness);
+          surfaceAlbedo=mix(surfaceAlbedo,gold,aurTreeSeason.x*aurCanopyMask);
+          // Leaf cards point in arbitrary directions. Light their clusters as
+          // a rounded crown, keeping some painted-facing variation at the rim.
+          vec3 crownNormal=normalize(aurCrownSite.xyz+vec3(.0001,-.56,.0001));
+          normalW=normalize(mix(normalW,crownNormal,mix(.43,.67,aurTreeSeason.x)*aurCanopyMask));
         }
       `
     };
@@ -95,6 +122,7 @@ class AutumnCanopyPlugin extends MaterialPluginBase {
   override hardBindForSubMesh(_ubo:UniformBuffer,_scene:Scene,
     _engine:AbstractEngine,subMesh:SubMesh):void{
     subMesh.effect?.setFloat3('aurTreeSeason',this.state.autumn,this.greenOnly?1:0,this.state.night);
+    subMesh.effect?.setFloat('aurTreeInvHeight',1/this.treeHeight);
   }
 }
 
@@ -124,12 +152,14 @@ export class AuraliaTreeColors {
   register(meshes:readonly AbstractMesh[],assetId:string):void{
     const legacy=/^arbolito[123]$/.test(assetId);
     if(!legacy&&!/^v[34]Tree/.test(assetId)&&assetId!=='v4NatureIslandTree')return;
+    // Geometry bounds stay in model space; thin-instance bounds span the forest.
+    const treeHeight=Math.max(.25,...meshes.map(m=>m.getBoundingInfo().boundingBox.maximum.y));
     for(const mesh of meshes){
       const materials=mesh.material instanceof MultiMaterial?mesh.material.subMaterials:[mesh.material];
       for(const material of materials){
         if(!(material instanceof PBRMaterial)||this.plugins.has(material))continue;
         if(!legacy&&!material.name.toLowerCase().includes('auralia_v4_leaves_'))continue;
-        this.plugins.set(material,new AutumnCanopyPlugin(material,this.state,legacy));
+        this.plugins.set(material,new AutumnCanopyPlugin(material,this.state,legacy,treeHeight));
       }
     }
   }

@@ -7,6 +7,7 @@ import {PALACE_OPENINGS,PALACE_COLUMNS,PALACE_FURNITURE} from './PalaceLayout';
 import {expandX,expandZ} from './PalaceExpansion';
 import {palaceRoomProps} from './PalaceRoomProps';
 import {medievalWashFurniture} from './PalaceMedieval';
+import {palaceChandeliers} from './PalaceChandeliers';
 /** Turn the plan's occupancy envelopes into recognizable objects. No geometry
  * or collider extends beyond its authored furniture footprint. */
 export function palaceFurnishing(parts:Part[],_doors:DoorSpec[],includeFurniture=true){
@@ -151,5 +152,5 @@ export function palaceFurnishing(parts:Part[],_doors:DoorSpec[],includeFurniture
   }
   palaceFacade(parts);
   if(includeFurniture)palaceRoomProps(parts);
-  return {lamps};
+  return {lamps,chandeliers:palaceChandeliers(parts)};
 }

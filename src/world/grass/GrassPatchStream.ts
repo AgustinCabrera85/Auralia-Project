@@ -5,7 +5,7 @@ import {getAuraliaWind} from '../AuraliaWindSystem';
 import {generateGrassPatchSteps,GRASS_PATCH,GRASS_VARIANTS,type GrassPlacement,type GrassVariant} from './GrassPatchData';
 import {GrassWindPlugin} from './GrassWindPlugin';
 import {GrassDistancePlugin} from './GrassDistancePlugin';
-import {makeGrassClump} from './GrassClumpGeometry';
+import {GRASS_CARD_HALF_WIDTH,makeGrassClump} from './GrassClumpGeometry';
 import {updateInstanceBuffer} from '../DynamicInstanceBuffers';
 import {GrassPatchCache} from './GrassPatchCache';
 
@@ -52,6 +52,7 @@ export class GrassPatchStream{
   const materials=new Set<Material>();
   for(const mesh of sources.values()){
    makeGrassClump(mesh);
+   mesh.receiveShadows=true;
    if(mesh.material&&!materials.has(mesh.material)){
     if(mesh.material instanceof PBRMaterial)mesh.material.albedoColor.multiplyInPlace(new Color3(.8,.82,.6));
     new GrassDistancePlugin(mesh.material,this.focus,false);materials.add(mesh.material);
@@ -63,7 +64,8 @@ export class GrassPatchStream{
    // Two fixed planes preserve a silhouette from either direction; no per-frame billboarding.
    for(let plane=0;plane<2;plane++){
     const start=plane*4;
-    for(const [side,y] of [[-.6,0],[.6,0],[.6,1.2],[-.6,1.2]]){
+    const half=GRASS_CARD_HALF_WIDTH;
+    for(const [side,y] of [[-half,0],[half,0],[half,1.2],[-half,1.2]]){
      positions.push(plane===0?side:0,y,plane===1?side:0);normals.push(0,1,0);
      uvs.push((index+(side<0?.002:.998))/4,y===0?.002:.998);
     }

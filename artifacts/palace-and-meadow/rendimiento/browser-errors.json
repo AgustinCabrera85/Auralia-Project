@@ -1,0 +1,12 @@
+[
+  {
+    "entry": {
+      "source": "network",
+      "level": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "timestamp": 1796186862437.747,
+      "url": "http://127.0.0.1:5173/favicon.ico",
+      "networkRequestId": "10416.11"
+    }
+  }
+]

@@ -132,7 +132,7 @@ asset.dispose();
 const runtimeDir=resolve('.test-build');
 mkdirSync(runtimeDir,{recursive:true});
 const modules=['SantiCatalog','traversalRules','SantiCharacter','CharacterTraversalController','GroundFootPlacement','BrisaliaSwordVisual'];
-modules.push('SantiFlamePose','../world/GpuAssets','../world/gpuAssetManifest');
+modules.push('SantiFlamePose','CarriedLantern','../world/materials/OutdoorGroundLight','../world/GpuAssets','../world/gpuAssetManifest');
 const runtimeFiles=modules.map(name=>resolve(runtimeDir,`santi-${name.split('/').at(-1)}.mjs`));
 for(const [index,name] of modules.entries()){
   const source=readFileSync(new URL(`../src/game/${name}.ts`,import.meta.url),'utf8');
@@ -143,6 +143,9 @@ for(const [index,name] of modules.entries()){
     .replace("from './traversalRules'","from './santi-traversalRules.mjs'")
     .replace("from './SantiCatalog'","from './santi-SantiCatalog.mjs'")
     .replace("from './SantiFlamePose'","from './santi-SantiFlamePose.mjs'")
+    .replace("from './CarriedLantern'","from './santi-CarriedLantern.mjs'")
+    .replace("from '../world/palace/PalaceLightLayers'","from '../src/world/palace/PalaceLightLayers.ts'")
+    .replace("from '../world/materials/OutdoorGroundLight'","from './santi-OutdoorGroundLight.mjs'")
     .replace("from './SantiRiderPose'","from '../src/game/SantiRiderPose.ts'")
     .replace("from '../world/GpuAssets'","from './santi-GpuAssets.mjs'")
     .replace("from './gpuAssetManifest'","from './santi-gpuAssetManifest.mjs'")
@@ -194,6 +197,52 @@ try{
   const hand=scene.getTransformNodeByName('mixamorig:RightHand');
   const middle=[1,2,3,4].map(index=>scene.getTransformNodeByName(
     `mixamorig:RightHandMiddle${index}`));
+  santi.setLanternEquipped(true);
+  const lamp=santi.carriedLight;
+  const palaceLamp=santi.carriedPalaceLight;
+  assert.ok(palaceLamp&&palaceLamp!==lamp&&palaceLamp.parent===lamp.parent);
+  assert.equal(lamp.excludeWithLayerMask,palaceLamp.includeOnlyWithLayerMask);
+  assert.ok(palaceLamp.includeOnlyWithLayerMask!==0,'interior shadows must be isolated from the landscape');
+  assert.ok(lamp?.isEnabled()&&lamp.range>0,'equipped lantern emits from the hand');
+  const cage=scene.getMeshByName('santi:linterna-jaula');
+  const elbow=hand.parent,shoulder=elbow.parent;
+  const carryNodes=[shoulder,elbow,hand,...middle.slice(0,3)];
+  let sampled;
+  const sample=scene.onAfterAnimationsObservable.add(()=>{sampled=carryNodes.map(n=>n.rotationQuaternion.clone());});
+  for(const [moving,run,heading] of [[false,false,0],[true,false,.85],[true,true,-1.4]]){
+    parent.rotation.y=heading;
+    santi.update(.3,{mode:'grounded',moving,run,backward:false,sprint:false,feetY:0,jumpStarted:false});
+    for(const fraction of [.15,.7]){
+      const clip=santi.active;
+      clip.goToFrame(clip.from+(clip.to-clip.from)*fraction,true);
+      scene.render();
+      const wrist=at(hand),upper=at(elbow).subtract(at(shoulder)),lower=wrist.subtract(at(elbow));
+      const forward=new Vector3(Math.sin(heading),0,Math.cos(heading));
+      const reach=upper.add(lower);
+      assert.ok(Vector3.Dot(reach,forward)>.7*(upper.length()+lower.length()),'lantern reaches ahead of the shoulder');
+      assert.ok(Vector3.Dot(upper.normalize(),lower.normalize())<.8,'carrying elbow retains a bend');
+      const palm=Vector3.TransformNormal(new Vector3(0,0,1),hand.getWorldMatrix()).normalize();
+      assert.ok(palm.y<-.95,'palm faces the ground');
+      const forearmNormal=Vector3.TransformNormal(new Vector3(0,0,1),elbow.getWorldMatrix()).normalize();
+      const wristTurn=Vector3.GetAngleBetweenVectorsOnPlane(forearmNormal,palm,lower);
+      assert.ok(Math.abs(wristTurn)>Math.PI/4&&Math.abs(wristTurn)<Math.PI/3,
+        'the wrist supplies 45 to 60 degrees of the palm-down turn');
+      cage.computeWorldMatrix(true);lamp.computeTransformedInformation();
+      const crown=lamp.getAbsolutePosition().clone();
+      crown.y=cage.getBoundingInfo().boundingBox.maximumWorld.y;
+      assert.ok(Vector3.Distance(crown,at(middle[0]))<.065&&crown.y<at(middle[0]).y&&crown.y>at(middle[2]).y,
+        'the real top of the upright bail sits between the knuckles and curled fingers');
+      assert.ok(Vector3.Dot(at(middle[3]).subtract(crown),forward)<0,'fingertip hooks back under the bail');
+    }
+  }
+  santi.setLanternEquipped(false);assert.equal(santi.carriedLight,null);assert.equal(santi.carriedPalaceLight,null);
+  assert.ok(carryNodes.every((node,i)=>node.rotationQuaternion.equalsWithEpsilon(sampled[i],1e-6)),
+    'putting away the lantern restores the current animation sample');
+  scene.onAfterAnimationsObservable.remove(sample);
+  parent.rotation.y=0;
+  santi.update(.3,{mode:'grounded',moving:false,run:false,backward:false,sprint:false,feetY:0,jumpStarted:false});
+  santi.setLanternEquipped(true);assert.equal(santi.carriedLight,lamp,'equipment switching reuses the light');
+  santi.setLanternEquipped(false);
   const fingerDistance=()=>{
     hand.computeWorldMatrix(true);
     for(const bone of middle)bone.computeWorldMatrix(true);

@@ -1,0 +1,30 @@
+{
+  "distance": 420,
+  "season": "autumn",
+  "samples": [
+    {
+      "pixels": 3066,
+      "meanRGB": [
+        153,
+        156,
+        144
+      ]
+    },
+    {
+      "pixels": 2818,
+      "meanRGB": [
+        156,
+        158,
+        145
+      ]
+    },
+    {
+      "pixels": 3322,
+      "meanRGB": [
+        146,
+        151,
+        144
+      ]
+    }
+  ]
+}

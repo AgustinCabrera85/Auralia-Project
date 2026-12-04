@@ -91,7 +91,7 @@ export class PalaceFountain{
       sun.shadowFrustumSize=PALACE_FOUNTAIN.diameter*this.root.absoluteScaling.x*1.4;sun.shadowMinZ=1;sun.shadowMaxZ=280;
       const shadows=this.detailShadows=new ShadowGenerator(1024,sun);
       shadows.usePercentageCloserFiltering=true;shadows.filteringQuality=ShadowGenerator.QUALITY_MEDIUM;
-      shadows.bias=.0001;shadows.normalBias=.018;shadows.darkness=.12;shadows.getShadowMap()!.refreshRate=6;
+      shadows.bias=.0001;shadows.normalBias=.018;shadows.darkness=.12;shadows.getShadowMap()!.refreshRate=0;
     }
     this.effects=new TransformNode('palace:fountain-water',scene);this.effects.parent=this.root;
     Effect.ShadersStore.palaceFountainVertexShader=vertex;Effect.ShadersStore.palaceFountainFragmentShader=fragment;
@@ -125,10 +125,13 @@ export class PalaceFountain{
     const p=this.root.getAbsolutePosition(),visible=active&&Math.hypot(focus.x-p.x,focus.y-p.y,focus.z-p.z)<110;
     this.effects.setEnabled(visible);
     if(this.detailSun&&this.detailShadows&&this.sourceSun){
-      const sun=this.detailSun,source=this.sourceSun;setLightEnabled(sun,visible);sun.direction.copyFrom(source.direction);
+      const sun=this.detailSun,source=this.sourceSun,map=this.detailShadows.getShadowMap()!;
+      const casters=source.getShadowGenerator()?.getShadowMap()?.renderList??this.meshes;
+      if(!sun.direction.equals(source.direction)||map.renderList!==casters||(!sun.isEnabled()&&visible))map.resetRefreshCounter();
+      setLightEnabled(sun,visible);sun.direction.copyFrom(source.direction);
       sun.diffuse.copyFrom(source.diffuse);sun.intensity=source.intensity;sun.shadowEnabled=visible&&source.shadowEnabled;
       sun.position.copyFrom(p).addInPlaceFromFloats(0,this.root.absoluteScaling.y,0).subtractInPlace(sun.direction.normalizeToNew().scale(120));
-      this.detailShadows.getShadowMap()!.renderList=source.getShadowGenerator()?.getShadowMap()?.renderList??this.meshes;
+      if(map.renderList!==casters)map.renderList=casters;
     }
     if(!visible)return;
     for(const m of [this.water,this.flow])m.setFloat('daylight',Math.max(0,Math.min(1,daylight)));

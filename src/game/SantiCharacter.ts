@@ -9,6 +9,7 @@ import { TRAVERSAL, type LocomotionMode } from './traversalRules';
 import { GroundFootPlacement } from './GroundFootPlacement';
 import { SantiRiderPose } from './SantiRiderPose';
 import { SantiFlamePose } from './SantiFlamePose';
+import {CarriedLantern} from './CarriedLantern';
 import type { TraversalWorld } from './CharacterTraversalController';
 import type { EquipmentId } from '../domain/types';
 import type { SwordLevel } from '../domain/brisaliaSword';
@@ -149,6 +150,7 @@ export class SantiCharacter {
   private flamePose:SantiFlamePose|null=null;
   private swordVisual:BrisaliaSwordVisual|null=null;
   private swordHand:TransformNode|null=null;
+  private lantern:CarriedLantern|null=null;
   private swordRunWristWeight=0;
   private lastSwordWristBase:Quaternion|null=null;
   private lastSwordWristApplied:Quaternion|null=null;
@@ -410,6 +412,18 @@ export class SantiCharacter {
 
   prepareSword(level:Exclude<SwordLevel,0>):void{
     void this.swordVisual?.preload(level);
+  }
+
+  get carriedLight(){return this.lantern?.light.isEnabled()?this.lantern.light:null;}
+  get carriedPalaceLight(){return this.lantern?.palaceLight.isEnabled()?this.lantern.palaceLight:null;}
+  setLanternEquipped(equipped:boolean):void{
+    if(equipped&&this.swordHand&&!this.lantern){
+      this.lantern=new CarriedLantern(this.scene,this.swordHand,this.parent,()=>
+        (this.previousMode==='grounded'||this.previousMode==='airborne')&&
+        !this.riderPose?.seat&&!this.special&&!this.combat&&!this.airKickInProgress&&
+        !this.slidingVisual&&this.overrideSeconds<=0);
+    }
+    this.lantern?.equip(equipped&&this.parent.isEnabled());
   }
 
   setSwordLevel(level:SwordLevel):void{
@@ -1027,6 +1041,7 @@ export class SantiCharacter {
     this.airKickAnimation?.dispose();this.airKickAnimation=null;
     this.scene.onAfterAnimationsObservable.remove(this.contactObserver);
     this.contactObserver=null;this.contactHands=[];this.climbContact=null;
+    this.lantern?.dispose();this.lantern=null;
     this.swordVisual?.dispose();this.swordVisual=null;
     this.swordHand=null;this.lastSwordWristBase=null;this.lastSwordWristApplied=null;
     this.slideFeet=[];this.slideWorld=null;

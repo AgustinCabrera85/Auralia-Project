@@ -16,13 +16,14 @@ export class GrassDistancePlugin extends MaterialPluginBase{
    float grassContact = 1.0 - smoothstep(0.35, 2.2, grassContactDistance);
    float grassTip = clamp(position.y / 1.0, 0.0, 1.0);
    grassTip *= grassTip;
-   worldPos.xz += grassAway / max(grassContactDistance, 0.05) * grassContact * grassTip * 1.25;
-   worldPos.y -= grassContact * grassTip * 0.32;
+   float bladeHeight = finalWorld[1].y;
+   worldPos.xz += grassAway / max(grassContactDistance, 0.05) * grassContact * grassTip * bladeHeight * .61;
+   worldPos.y -= grassContact * grassTip * bladeHeight * .22;
    vec2 dogAway = grassRoot - grassCompanion.xy;
    float dogDistance = length(dogAway);
    float dogContact = (1.0 - smoothstep(0.2, max(0.21, grassCompanion.z), dogDistance)) * step(0.01, grassCompanion.z);
-   worldPos.xz += dogAway / max(dogDistance, 0.05) * dogContact * grassTip * 0.9;
-   worldPos.y -= dogContact * grassTip * 0.55;
+   worldPos.xz += dogAway / max(dogDistance, 0.05) * dogContact * grassTip * bladeHeight * .49;
+   worldPos.y -= dogContact * grassTip * bladeHeight * .31;
    vec2 grassCell = floor(grassRoot / ${GRASS_PATCH.spacing});
    bool grassDistant = mod(grassCell.x, 2.0) == 0.0 && mod(grassCell.y, 2.0) == 0.0;
    float grassFadeStart = grassDistant ? ${GRASS_PATCH.fadeStart}.0 : ${GRASS_PATCH.detailFadeStart}.0;

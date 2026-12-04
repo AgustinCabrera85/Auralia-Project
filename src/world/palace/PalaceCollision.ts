@@ -1,4 +1,4 @@
-import {Mesh,Ray,Vector3} from '@babylonjs/core';
+import {Mesh,Ray,Vector3,type AbstractMesh} from '@babylonjs/core';
 import {StaticVerticalIndex} from '../StaticVerticalIndex';
 /** Decor/LOD visibility is independent of collision residency. */
 export class PalaceCollision{
@@ -6,7 +6,7 @@ export class PalaceCollision{
   private verticals=new Map<Mesh,StaticVerticalIndex>();
   private min=new Vector3(Infinity,Infinity,Infinity);
   private max=new Vector3(-Infinity,-Infinity,-Infinity);
-  readonly doors:Mesh[]=[];
+  readonly doors:AbstractMesh[]=[];
   add(mesh:Mesh){
     mesh.computeWorldMatrix(true);const b=mesh.getBoundingInfo().boundingBox;
     this.min=Vector3.Minimize(this.min,b.minimumWorld);this.max=Vector3.Maximize(this.max,b.maximumWorld);
@@ -23,7 +23,7 @@ export class PalaceCollision{
   }
   cast(ray:Ray){
     if(!this.verticals.size||!ray.intersectsBoxMinMax(this.min,this.max))return null;
-    const end=ray.origin.add(ray.direction.scale(ray.length)),lo=Vector3.Minimize(ray.origin,end),hi=Vector3.Maximize(ray.origin,end),candidates=new Set<Mesh>(this.doors);
+    const end=ray.origin.add(ray.direction.scale(ray.length)),lo=Vector3.Minimize(ray.origin,end),hi=Vector3.Maximize(ray.origin,end),candidates=new Set<AbstractMesh>(this.doors);
     for(let x=Math.floor(lo.x/16);x<=Math.floor(hi.x/16);x++)for(let z=Math.floor(lo.z/16);z<=Math.floor(hi.z/16);z++)for(const m of this.cells.get(x+':'+z)??[])candidates.add(m);
     let nearest:ReturnType<Ray['intersectsMesh']>|null=null;
     for(const m of candidates){

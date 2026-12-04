@@ -13,6 +13,7 @@ import { activeGeography } from './geography/ActiveGeography';
 import { createTreeSprite, treeSpriteView } from './TreeSprite';
 import { treePerchGeometry, type BirdTree } from './wildlife/BirdHabitat';
 import { updateInstanceBuffer } from './DynamicInstanceBuffers';
+import type {ShadowTree} from './SceneryShadows';
 
 type Cell = { cx:number; cz:number };
 const kinds:readonly VegetationKind[]=['arbolito1','arbolito2','arbolito3','plantitas1','arbolitoSeco','tronco1',...BRISALIA_PLANT_ASSETS];
@@ -348,6 +349,7 @@ export class VegetationSystem {
         if(p.kind==='plantitas1'&&!plantsNear)continue;
         if(!this.sources.has(p.kind))continue;
         const distance=Math.hypot(p.x-focus.x,p.z-focus.z);
+        if(p.vergeAccent&&distance>68)continue;
         if(isBrisaliaPlant(p.kind)&&distance>(p.castleBorder?220:120))continue;
         // Each tree has a stable fade-out distance; no hard forest ring or scale jump.
         if(p.obstacleRadius&&distance>(forest?WORLD_FOREST.fadeStart:350)+
@@ -368,7 +370,7 @@ export class VegetationSystem {
         const jitter=hash01(Math.floor(p.x),Math.floor(p.z),4927);
         let target=matrices;
         if(isBrisaliaPlant(p.kind)){
-          const lod=brisaliaPlantLod(p.kind,distance,this.plantLods.get(p));
+          const lod=p.vergeAccent?(distance<16?1:2):brisaliaPlantLod(p.kind,distance,this.plantLods.get(p));
           this.plantLods.set(p,lod);
           if(lod===1&&this.farSources.has(p.kind))target=farMatrices;
           if(lod===2&&this.lowSources.has(p.kind))target=lowMatrices;
@@ -415,6 +417,19 @@ export class VegetationSystem {
   }
 
   private treeFocus={x:0,z:0};
+
+  nearbyShadowTrees(x:number,z:number):ShadowTree[]{
+    const trees:ShadowTree[]=[],cell=chunkOf(x,z);
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+      for(const p of this.chunks.get(chunkKey(cell.cx+dx,cell.cz+dz))??[]){
+        const distance=Math.hypot(p.x-x,p.z-z);
+        if(distance>=36||!(p.kind in DECORATIVE_TREE_ASSETS))continue;
+        const part=this.farSources.get(p.kind),matrix=this.placementMatrices.get(p);
+        if(part&&matrix)trees.push({id:p.kind+':'+p.x+':'+p.z,distance,parts:[part],matrix});
+      }
+    }
+    return trees;
+  }
 
   setColliderFocus(x:number,z:number):void{
     if(Math.hypot(x-this.treeFocus.x,z-this.treeFocus.z)<1)return;

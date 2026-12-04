@@ -46,12 +46,17 @@ void main(void){
   vec3 d=normalize(vDirection);
   // At zero elevation the sky EXACTLY equals the scene fog color.
   float elevation=clamp(d.y,0.0,1.0);
-  vec3 col=mix(uSkyHorizon,uSkyTop,smoothstep(.01,.93,elevation));
-  float horizonHaze=1.0-smoothstep(.0,.22,elevation);
-  col=mix(col,uSkyHorizon,horizonHaze*.56);
+  // A walking camera sees the first 20 degrees most often. Resolve blue air
+  // there while keeping the exact fog colour along the distant ridgeline.
+  vec3 col=mix(uSkyHorizon,uSkyTop,1.0-pow(1.0-elevation,2.8));
 
   // Stars, sun and moon remain world-aligned. Clouds occlude them below.
   float towardSun=dot(d,uSunDir);
+  float lowSun=(1.0-uNight)*(1.0-uCloud)*smoothstep(.08,.4,uSunDir.y);
+  col+=vec3(.125,.073,.027)*lowSun*pow(max(towardSun,0.0),3.0);
+  float sunwardAir=pow(max(towardSun,0.),2.)*smoothstep(.0,.10,elevation)*
+    (1.-smoothstep(.16,.65,elevation))*(1.-smoothstep(.40,.83,uSunDir.y));
+  col=mix(col,vec3(1.,.85,.66),.48*sunwardAir*lowSun);
   if(uTwilight>0.0){
     col+=vec3(.35,.115,.045)*uTwilight*pow(max(towardSun,0.0),4.0)*
       smoothstep(.0,.05,elevation)*(1.0-smoothstep(.07,.49,elevation))*(1.0-.7*uCloud);

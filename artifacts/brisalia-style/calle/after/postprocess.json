@@ -1,0 +1,146 @@
+{
+  "sky": {
+    "ok": true,
+    "renderer": {
+      "vendor": "Google Inc. (NVIDIA)",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+    },
+    "samples": [
+      {
+        "name": "sun-baseline",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-double-jump",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-after-double-jump",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-air-kick",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-after-air-kick",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-sprint",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "sun-after-sprint",
+        "minBright": 92981,
+        "minPeak": 255
+      },
+      {
+        "name": "moon-baseline",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-double-jump",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-after-double-jump",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-air-kick",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-after-air-kick",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-sprint",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      },
+      {
+        "name": "moon-after-sprint",
+        "minBright": 747,
+        "minPeak": 252.66666666666666
+      }
+    ]
+  },
+  "water": {
+    "air": {
+      "centre": [
+        184,
+        127,
+        82
+      ],
+      "edge": [
+        184,
+        127,
+        82
+      ]
+    },
+    "shallow": {
+      "centre": [
+        127,
+        113,
+        80
+      ],
+      "edge": [
+        121,
+        108,
+        76
+      ]
+    },
+    "deep": {
+      "centre": [
+        76,
+        99,
+        77
+      ],
+      "edge": [
+        73,
+        95,
+        73
+      ]
+    },
+    "bottom": {
+      "centre": [
+        51,
+        91,
+        75
+      ],
+      "edge": [
+        49,
+        87,
+        72
+      ]
+    },
+    "recovered": {
+      "centre": [
+        184,
+        127,
+        82
+      ],
+      "edge": [
+        184,
+        127,
+        82
+      ]
+    },
+    "waterlineCycles": 10,
+    "resourcesStable": true
+  }
+}

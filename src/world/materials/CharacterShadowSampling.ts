@@ -39,7 +39,7 @@ float characterShadowDepth(vec2 uv){
 float castOcclusion(float depth,vec2 uv){
   float gap=(depth-characterShadowDepth(uv))*shadowDepthSpan;
   // Beyond the local caster, diffuse skylight fills the projected silhouette.
-  return step(0.,gap)*(1.-smoothstep(4.,16.,gap));
+  return step(0.,gap)*(1.-smoothstep(14.,38.,gap));
 }
 float characterSunVisibility(vec3 position){
   if(characterShadowParams.x<.5)return 1.0;
@@ -56,7 +56,9 @@ float characterSunVisibility(vec3 position){
                +castOcclusion(depth,p.xy+vec2(.95,-.77)*radius)
                +castOcclusion(depth,p.xy+vec2(-.09,.93)*radius)
                +castOcclusion(depth,p.xy+vec2(.34,.29)*radius);
-  return 1.-(1.-characterShadowParams.w)*blocked*.25;
+  vec2 border=min(p.xy,1.-p.xy);
+  float edge=smoothstep(.007,.085,min(border.x,border.y));
+  return 1.-(1.-characterShadowParams.w)*blocked*.25*edge;
 }`;
 
 export function bindCharacterShadow(material:ShaderMaterial,scene:Scene):void{

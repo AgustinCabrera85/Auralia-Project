@@ -58,7 +58,7 @@ vec3 distantRiverColor(vec3 land, vec3 position, vec3 normal, vec3 eye, vec3 sky
     float streak=sin(phase)*foamPatch*(1.-smoothstep(.45,2.8,fwidth(phase)));
     vec3 whitewater = mix(vec3(0.66,0.82,0.80),sky,0.38);
     water = mix(water,whitewater,chute*(.22+.43*smoothstep(-.1,.84,streak)));
-    return mix(land,water,coverage);
+      return mix(land,toLinearSpace(water),coverage);
   }
 #endif
   return land;

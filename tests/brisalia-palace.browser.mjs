@@ -288,7 +288,8 @@ export function lightingCheck(){
  const world=w(),p=world.brisaliaPalace,mask=0x10000000;
  assert(p.palaceSun&&p.palaceAmbient&&p.palaceShadows,'Dedicated palace lighting did not load');
  assert(p.lights.length===2,'Expected two nearby lantern lights');
- for(const light of [p.palaceSun,p.palaceAmbient,...p.lights])assert(light.includeOnlyWithLayerMask===mask,'Palace light leaks to the world');
+ for(const light of [p.palaceSun,p.palaceAmbient])assert(light.includeOnlyWithLayerMask===mask,'Palace light leaks to the world');
+ for(const light of p.lights)assert(light.includeOnlyWithLayerMask===(mask|0x20000000),'Fixture receiver mask must include only palace and actors');
  assert((p.shadows.getLight().excludeWithLayerMask&mask)!==0,'Global sun also illuminates palace');
  assert((p.ambientSource.excludeWithLayerMask&mask)!==0,'Global ambient also illuminates palace');
  for(const q of p.parts){assert((q.mesh.layerMask&mask)!==0,'Palace surface is missing its light layer');assert(q.mesh.material.maxSimultaneousLights===5,'Unexpected palace light budget');}

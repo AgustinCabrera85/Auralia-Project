@@ -143,6 +143,7 @@ void main(void) {
   vec2 lUV=rotate2(p,.18)*(.115*layerScale)+warp*.20+vec2(7.9,1.8);
 
   vec4 grass=texture2D(texGrass,gUV);
+  grass.rgb=meadowPigment(grass.rgb,clamp(.5+broad,0.,1.));
   // Match the illustrated meadow's root tones, with a broad transition at
   // the forest boundary. Compress dark texture detail instead of flattening it.
   float forestDistance=length((p-forestCenter)/forestRadii);
@@ -194,8 +195,8 @@ void main(void) {
   }
 #endif
 
-  float ambient=clamp(.65+.25*N.y,.36,1.0)*characterAmbientVisibility(vWorldPos,geometricNormal);
-  vec3 lit=nightGround(albedo,N,vec3(.46,.51,.54)*ambient);
+  prepareGround(albedo,roughness,smoothstep(.1,.78,geometricNormal.y)*(1.-w1.y),mix(.32,.18,w0.z));
+  vec3 lit=nightGround(albedo,N,characterAmbientVisibility(vWorldPos,geometricNormal));
   if(sunColor.r>0.0){
     float visibility=characterSunVisibility(vWorldPos);
     vec3 H=normalize(normalize(cameraPosition-vWorldPos)+sunDirection);
@@ -206,12 +207,11 @@ void main(void) {
     .023*sin(p.x*.137)*cos(p.y*.119);
   // Emission follows the lava texture's molten fissures, not an orange tint.
   float molten=clamp((lava.r-lava.g)*2.2,0.0,1.0);
-  lit+=lava.rgb*w1.y*(.25+1.1*molten);
+  lit+=toLinearSpace(lava.rgb)*w1.y*(.25+1.1*molten);
   lit=crisolBankLight(lit,summitBank,vWorldPos);
   lit=distantRiverColor(lit,vWorldPos,geometricNormal,cameraPosition,fogColor,waterTime);
   float distanceToCamera=length(vWorldPos-cameraPosition);
-  float fog=1.0-exp(-pow(distanceToCamera*fogDensity,2.0));
-  gl_FragColor=vec4(mix(lit,fogColor,clamp(fog,0.0,1.0)),1.0);
+  gl_FragColor=vec4(groundOutput(lit,fogColor,distanceToCamera,fogDensity),1.0);
 }
 `;
 
@@ -224,7 +224,8 @@ export function createTerrainMaterial(scene:Scene,config:TerrainMaterialConfig,d
   const material=new ShaderMaterial('auralia-terrain-six-textures-v2',scene,
     {vertex:SHADER,fragment:SHADER},
     {attributes:['position','normal','color','uv',...(distantRivers?['riverDepth']:[])],
-     defines:[...(distantRivers?['#define DISTANT_RIVERS']:[]),...(shadows?['#define CHARACTER_SHADOWS']:[]),...(roadsEnabled?['#define TERRAIN_ROADS']:[])],
+     defines:[...(distantRivers?['#define DISTANT_RIVERS']:[]),...(shadows?['#define CHARACTER_SHADOWS']:[]),...(roadsEnabled?['#define TERRAIN_ROADS']:[]),
+       ...(scene.getEngine().useExactSrgbConversions?['#define USE_EXACT_SRGB_CONVERSIONS 1']:[])],
      uniforms:['world','worldViewProjection','cameraPosition','sunDirection','sunColor',
        'fogColor','fogDensity','waterTime','riverBasins','macroStrength','macroScale','layerScale',
        'forestCenter','forestRadii',...CHARACTER_SHADOW_UNIFORMS,...ROAD_UNIFORMS,...GROUND_LIGHT_UNIFORMS],

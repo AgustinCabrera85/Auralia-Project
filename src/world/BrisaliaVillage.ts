@@ -2,9 +2,12 @@ import { Color3, LoadAssetContainerAsync, Material, Matrix, Mesh, PBRMaterial, Q
   TransformNode, Vector3, VertexData } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF/2.0/glTFLoader.js';
 import '@babylonjs/loaders/glTF/2.0/Extensions/EXT_texture_webp.js';
-import { BRISALIA_BUILDINGS, BRISALIA_LANDING, CASTLE_BUILDING, BRISALIA_SCALE, brisaliaRoadEdge, inBrisaliaFootprint,
+import { BRISALIA_BUILDINGS, BRISALIA_LANDING, CASTLE_BUILDING, BRISALIA_SCALE, brisaliaRoadEdge, brisaliaFoundationClearance, inBrisaliaFootprint,
   type BrisaliaBuilding } from './brisaliaLayout';
 import { createVillageRoadMaterial } from './materials/VillageRoadMaterial';
+import { ExposedRainMaterial } from './materials/ExposedRainMaterial';
+import { bakeWallShelter,VillageWallFinish } from './materials/VillageWallFinish';
+import { buildingShadowShell } from './SceneryShadows';
 import { BrisaliaCastleIvy } from './BrisaliaCastleIvy';
 import { brisaliaRev3ResourceUrl } from './BrisaliaAssetUrls';
 import { BrisaliaEntranceLanterns, entranceLampMount } from './BrisaliaEntranceLanterns';
@@ -18,6 +21,8 @@ import { BrisaliaFountain } from './BrisaliaFountain';
 import { StaticVerticalIndex } from './StaticVerticalIndex';
 import { CASTLE_ENTRIES, castleEntryGeometry, castleEntryHeight, type CastleEntry } from './CastleEntryGeometry';
 import type { PalacePlacement } from './geography/NacarPalace';
+
+const wallFinish=/U03_(plaster|limestone)|B02_Rev3_(aged_lime_plaster|framed_lime_plaster|irregular_fieldstone)/i;
 
 /** The playable settlement, with one independent prefab per building ID. */
 export class BrisaliaVillage {
@@ -34,6 +39,7 @@ export class BrisaliaVillage {
   private readonly buildingHeights=new Map<string,number>();
   private readonly rainCells=new Map<string,Mesh[]>();
   private readonly solids:Mesh[]=[];
+  private readonly shadowShells:Mesh[]=[];
   private readonly streetFurniture:ReturnType<typeof createBrisaliaStreetFurniture>;
   private readonly verticalIndices=new Map<Mesh,StaticVerticalIndex>();
   private readonly entryFloors:{kind:CastleEntry;mesh:Mesh;inverse:Matrix}[]=[];
@@ -98,6 +104,13 @@ export class BrisaliaVillage {
     if(b.revision===3){
       const house=Number(b.id.slice(1)),residential=house>=7&&house<=26;
       fitBrisaliaFacade(parts,residential);
+      for(const mat of asset.materials){
+        if(!(mat instanceof PBRMaterial))continue;
+        if(/roof_terracotta/i.test(mat.name))new ExposedRainMaterial(mat);
+        if(wallFinish.test(mat.name))new VillageWallFinish(mat,/limestone|fieldstone/i.test(mat.name));
+        if(/U03_oak_/i.test(mat.name))mat.albedoColor.multiplyInPlace(new Color3(.94,.80,.66));
+        if(/glass_smokedamber/i.test(mat.name))mat.albedoColor.multiplyInPlace(new Color3(.46,.48,.38));
+      }
       if(residential){
         // Subtle limewash pigments keep the authored stone, wood and wear visible.
         const pigment=['#f2d9bf','#dce5cd','#fff4df','#eadbcf'][house%4];
@@ -173,16 +186,35 @@ export class BrisaliaVillage {
       const list=groups.get(key)??[];list.push(mesh);groups.set(key,list);
     }
     if(b.revision===3)root.metadata.authoredAnchors=anchors;
+    if(b.revision===3){
+      // Reuse broad opaque wall and roof surfaces before the material batches
+      // absorb hinges, individual tiles and trim. One depth draw per house.
+      const shell=buildingShadowShell(root,parts);
+      if(shell)this.shadowShells.push(shell);
+    }
     const lampMount=b.revision===3?entranceLampMount(b.id,parts):null;
-    const meshes:Mesh[]=[];
+    const meshes:Mesh[]=[],walls:Mesh[]=[],roofs:Mesh[]=[];
     for(const [key,group] of groups){
       const mesh=Mesh.MergeMeshes(group,false,true,undefined,false,true);
       if(!mesh)throw new Error(`Cannot batch ${b.id}/${key}`);
       mesh.name=`${b.id}:batch:${key}`;mesh.parent=root;
+      mesh.receiveShadows=b.revision===3&&!key.endsWith(':visual');
       mesh.isPickable=true;mesh.checkCollisions=false;
       mesh.metadata={buildingId:b.id,buildingCollision:!key.endsWith(':visual'),
         sourceNames:group.map(part=>part.name),repairedWoodComponents:group.reduce((n,part)=>n+(part.metadata?.repairedWoodComponents??0),0)};
       mesh.computeWorldMatrix(true);mesh.freezeWorldMatrix();meshes.push(mesh);
+      if(b.revision===3){
+        const name=group[0].material?.name??'';
+        if(wallFinish.test(name))walls.push(mesh);
+        if(/roof_terracotta/i.test(name))roofs.push(mesh);
+        // Metre-scale construction stays visible. Beyond these distances the
+        // separate flower, hinge and mortar batches resolve to a few pixels.
+        // Camera LOD leaves the immutable collision/rain indices available.
+        if(group.every(p=>/keyhole|hinge|herraje|entry_(forged_pull|strap|plank_joint)|portal_fleur|peg\d/i.test(p.name)))
+          mesh.addLODLevel(95,null);
+        else if(key.endsWith(':visual'))
+          mesh.addLODLevel(/herb|dais/i.test(name)?140:195,null);
+      }
     }
     for(const [kind,{material,transform,bounds}] of entryMaterials){
       const mesh=new Mesh(`B28:${kind}-continuous-entry`,this.scene),data=new VertexData();
@@ -201,6 +233,8 @@ export class BrisaliaVillage {
     if(lampMount)this.lanterns.add(b.id,root,meshes,lampMount);
     this.buildings.set(b.id,{root,meshes,sourceMeshes:parts.length+entryMaterials.size});
     this.registerSolids(meshes);
+    const roofIndices=roofs.flatMap(mesh=>this.verticalIndices.get(mesh)??[]);
+    for(const wall of walls)bakeWallShelter(wall,roofIndices,root.position.y,BRISALIA_SCALE);
     }catch(error){
       placedRoot?.dispose(false,false);axes.dispose(false,false);asset.dispose();throw error;
     }
@@ -218,6 +252,14 @@ export class BrisaliaVillage {
         }
     }
   }
+  nearbyShadowShells(p:Vector3):Mesh[]{
+    return this.shadowShells.filter(m=>m.isEnabled()).map(mesh=>{
+      const b=mesh.getBoundingInfo().boundingBox;
+      const dx=Math.max(0,b.minimumWorld.x-p.x,p.x-b.maximumWorld.x);
+      const dz=Math.max(0,b.minimumWorld.z-p.z,p.z-b.maximumWorld.z);
+      return {mesh,distance:dx*dx+dz*dz};
+    }).filter(b=>b.distance<60*60).sort((a,b)=>a.distance-b.distance).slice(0,2).map(b=>b.mesh);
+  }
   private createRoads():void{
     // Signed union with a feathered, irregular shoulder. It is baked once,
     // so turning the camera never changes the path and adds no per-frame work.
@@ -225,14 +267,16 @@ export class BrisaliaVillage {
     const variation=(x:number,z:number)=>Math.sin(x*.29+Math.sin(z*.17))*Math.cos(z*.31+x*.09);
     const field=brisaliaRoadEdge;
     const positions:number[]=[],indices:number[]=[],uvs:number[]=[],colors:number[]=[];
-    const vertices=new Map<string,number>();
+    const vertices=new Map<string,number>(),rainExposure:number[]=[];
     const vertex=(x:number,z:number)=>{
       const key=`${x}:${z}`,existing=vertices.get(key);if(existing!==undefined)return existing;
       const n=positions.length/3,wx=this.origin.x+x,wz=this.origin.z+z,d=field(x,z);
+      rainExposure.push(smooth(0,1.6,brisaliaFoundationClearance(x,z)));
       positions.push(wx,this.heightAt(wx,wz)+.045,wz);uvs.push(x/12,z/12);
       // Green is the inlay envelope; alpha still preserves the original dirt shoulder.
       const cobbles=1-.75*smooth(114,190,x/BRISALIA_SCALE);
-      colors.push(.94+variation(x*.22,z*.22)*.15,cobbles*(1-smooth(-4,-1.4,d)),.27+smooth(-4,0,d)*.45,1-smooth(-1.1,1.3,d));
+      const shoulder=1.25+.5*variation(x*.55,z*.55);
+      colors.push(.94+variation(x*.22,z*.22)*.15,cobbles*(1-smooth(-4,-1.4,d)),.27+smooth(-4,0,d)*.45,1-smooth(-1.1,shoulder,d));
       vertices.set(key,n);return n;
     };
     for(let z=Math.floor(-140*BRISALIA_SCALE);z<14*BRISALIA_SCALE;z++)for(let x=Math.floor(-137*BRISALIA_SCALE);x<(BRISALIA_LANDING.end+8)*BRISALIA_SCALE;x++){
@@ -247,6 +291,7 @@ export class BrisaliaVillage {
     data.positions=new Float32Array(positions);data.indices=new Uint32Array(indices);
     data.uvs=new Float32Array(uvs);data.colors=new Float32Array(colors);
     const normals:number[]=[];VertexData.ComputeNormals(positions,indices,normals);data.normals=new Float32Array(normals);data.applyToMesh(mesh);
+    mesh.setVerticesData('rainExposure',new Float32Array(rainExposure),false,1);
     mesh.material=createVillageRoadMaterial(this.scene,BRISALIA_SCALE);mesh.parent=this.parent;mesh.isPickable=false;
     mesh.hasVertexAlpha=true;mesh.freezeWorldMatrix();
     this.roads=mesh;
